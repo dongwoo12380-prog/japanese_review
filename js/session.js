@@ -1,0 +1,213 @@
+// Review session: queue, grading and the card / question screens.
+
+import { esc, pill, now, fmtDate, daysUntil, shuffle } from './util.js';
+import { W, K, G, Q, KIND, QTYPE, gLabel, itemTitle, refFromKey } from './content.js';
+import * as store from './store.js';
+import { MAINT } from './schedule.js';
+import { glossText, glossWord } from './gloss.js';
+
+export let S = null;   // current session or null
+
+function newCardState(item) {
+  const q = item.qid ? Q[item.qid] : null;
+  return { step: 'front', parts: [], hint: Math.floor(Math.random() * 100), order: q ? shuffle(q.choices.map((_, i) => i)) : null, picked: null, showExpl: false };
+}
+
+export function start() {
+  const queue = store.buildSession();
+  S = { queue, idx: 0, correct: 0, wrong: 0, susp: [], reps: {}, info: '', bal: store.balancer() };
+  if (queue.length) S.card = newCardState(queue[0]);
+  savePending();
+}
+export function close() { S = null; }
+
+function savePending() {
+  if (!S) return;
+  store.setPending(S.queue.slice(S.idx).filter(x => x.rep));
+}
+function advance() {
+  S.idx++;
+  if (S.idx < S.queue.length) S.card = newCardState(S.queue[S.idx]);
+  savePending();
+}
+function requeue(item, qid) {
+  const n = S.reps[item.key] || 0;
+  if (n >= 3) return;
+  S.reps[item.key] = n + 1;
+  S.queue.push({ uid: store.nextUid(), kind: item.kind, id: item.id, key: item.key, rep: true, qid });
+}
+function nextInfo(p) {
+  if (p.suspended) return '6번 틀려서 보류함으로 옮겼어요';
+  if (p.graduated && p.interval !== MAINT) return '졸업! 더 이상 복습에 나오지 않아요';
+  if (p.graduated) return `마스터 · 다음 확인 ${fmtDate(p.due)} (${daysUntil(p.due)}일 뒤)`;
+  return `다음 복습 ${fmtDate(p.due)} (${daysUntil(p.due)}일 뒤)`;
+}
+
+export function finishFlash(grade, parts) {
+  const item = S.queue[S.idx], p = store.state.cards[item.key];
+  if (!p) { advance(); return; }
+  const wasNew = p.isNew;
+  parts.forEach(x => { p.wrongParts[x] = (p.wrongParts[x] || 0) + 1; });
+  if (parts.length) p.lastWrong = parts; else if (grade === 'c' && !item.rep) p.lastWrong = [];
+  let res = { p, nowSuspended: false };
+  if (!item.rep) { res = store.gradeFlash(item.key, grade, S.bal); grade === 'w' || grade === 'p' ? S.wrong++ : S.correct++; }
+  else store.save();
+  if (res.nowSuspended) S.susp.push(item.key);
+  else if (!p.suspended && grade !== 'k' && ((wasNew && !item.rep) || (grade !== 'c'))) requeue(item, null);
+  S.info = item.rep ? '다시 보기는 연습이라 일정이 바뀌지 않아요' : `${itemTitle(item).split(' · ')[0]} → ${nextInfo(p)}`;
+  advance();
+}
+
+export function finishGrammar(correct, ease) {
+  const item = S.queue[S.idx], p = store.state.cards[item.key];
+  if (!p) { advance(); return; }
+  if (!item.rep) { store.gradeGrammar(item.key, correct, ease, item.qid, S.bal); correct ? S.correct++ : S.wrong++; }
+  else { p.lastQ = item.qid; store.save(); }
+  if (!correct) requeue(item, store.pickQuestion(item.id, p.interval, item.qid) || item.qid);
+  S.info = item.rep ? '다시 풀기는 연습이라 일정이 바뀌지 않아요' : `문법 ${gLabel(G[item.id])} → ${nextInfo(p)}`;
+  advance();
+}
+
+export function wrongStep(grade, parts) {
+  const item = S.queue[S.idx];
+  if (item.rep) finishFlash(grade, parts);
+  else Object.assign(S.card, { step: 'follow', grade, wrongParts: parts });
+}
+
+// ── Flash cards ─────────────────────────────
+
+function flashFront(item, k) {
+  if (item.kind === 'wj') return `<div class="big jp" style="font-size:clamp(40px,11vw,60px)">${esc(W[item.id].word)}</div>`;
+  if (item.kind === 'wk') return `<div class="big ko">${esc(W[item.id].meaning)}</div>`;
+  if (item.kind === 'kj') return `<div class="big jp" style="font-size:96px">${esc(K[item.id].character)}</div>`;
+  const kj = K[item.id];
+  let h = `<div class="big ko">${esc(kj.meaning)}</div>`;
+  if ((kj.words || []).length) {
+    const w = kj.words[k.hint % kj.words.length];
+    h += `<div><div class="big jp" style="font-size:30px">${esc(w.word.split(kj.character).join('＿'))}</div>${w.maskedReading ? `<div class="muted jp">${esc(w.maskedReading)}</div>` : ''}</div>`;
+  }
+  return h;
+}
+
+function flashBack(item) {
+  let h = '<div class="divider"></div>';
+  if (item.kind === 'wj' || item.kind === 'wk') {
+    const w = W[item.id];
+    if (item.kind === 'wk') h += `<div class="big jp" style="font-size:46px">${esc(w.word)}</div>`;
+    h += `<div class="jp reading">${esc(w.reading)}</div>`;
+    if (item.kind === 'wj') h += `<div class="meaning-big">${esc(w.meaning)}</div>`;
+    if (w.example) h += `<div class="ex"><div class="jp">${esc(w.example.jp)}</div><div class="muted">${esc(w.example.ko)}</div></div>`;
+  } else {
+    const k = K[item.id];
+    if (item.kind === 'km') h += `<div class="big jp" style="font-size:80px">${esc(k.character)}</div>`;
+    h += `<dl class="kv"><dt>음독</dt><dd class="jp">${esc((k.onyomi || []).join('・') || '-')}</dd><dt>훈독</dt><dd class="jp">${esc((k.kunyomi || []).join('・') || '-')}</dd><dt>뜻</dt><dd>${esc([k.koreanReading, k.meaning].filter(Boolean).join(' · '))}</dd></dl>`;
+    if ((k.words || []).length) h += `<div class="ex">${k.words.map(w => `<div class="jp">${esc(w.word)}　${esc(w.reading)}　<span class="muted">${esc(w.meaning)}</span></div>`).join('')}</div>`;
+  }
+  const n = store.state.notes[store.noteKey(item)];
+  if (n && (n.memo || n.sentence)) h += `<div class="notes">${n.memo ? `<div>💡 ${esc(n.memo)}</div>` : ''}${n.sentence ? `<div>✏️ ${esc(n.sentence)}</div>` : ''}</div>`;
+  return h;
+}
+
+function flashView(item, wide) {
+  const k = S.card, p = store.state.cards[item.key];
+  const badges = [pill(KIND[item.kind].label, 'indigo')];
+  if (p.isNew && !item.rep) badges.push(pill('새 카드', 'blue'));
+  if (p.check && !item.rep) badges.push(pill('다른 Day에서 다시 나온 단어', 'purple'));
+  if (item.rep) badges.push(pill('다시 보기', 'orange'));
+  let h = `<div class="badges">${badges.join('')}</div>`;
+  if (p.lastWrong && p.lastWrong.length) h += `<div class="warn-text small">지난번에 틀린 곳: ${esc(p.lastWrong.join(', '))}</div>`;
+  h += `<div class="card">${flashFront(item, k)}${k.step === 'front' ? '' : flashBack(item)}</div>`;
+  if (wide && k.step !== 'follow') h += `<div class="pad-wrap"><canvas class="pad" id="pad" aria-label="필기 칸"></canvas><button class="link" data-a="clearPad">지우기</button></div>`;
+  if (k.step === 'front') h += `<button class="btn" data-a="flip">정답 보기</button>`;
+  else if (k.step === 'back') {
+    h += `<div class="grades"><button class="grade c" data-a="grade" data-v="c"><b>○</b>맞음</button><button class="grade p" data-a="grade" data-v="p"><b>△</b>일부 틀림</button><button class="grade w" data-a="grade" data-v="w"><b>✕</b>모름</button></div>`;
+    if (p.isNew && !item.rep) h += `<button class="btn ghost" data-a="grade" data-v="k">이미 앎 · 첫 복습을 7일 뒤로</button>`;
+  } else if (k.step === 'parts') {
+    h += `<div class="center b">어디를 틀렸나요?</div><div class="parts">${KIND[item.kind].parts.map(x => `<button class="part" data-a="part" data-v="${esc(x)}">${esc(x)}</button>`).join('')}</div><div class="center"><button class="link" data-a="partsCancel">취소</button></div>`;
+  } else {
+    const saved = store.state.notes[store.noteKey(item)] || {};
+    const n = { memo: k.memoDraft ?? saved.memo, sentence: k.sentenceDraft ?? saved.sentence };
+    h += `<div class="b">기억의 고리를 붙여 보세요</div><p class="muted">건너뛰어도 돼요. 써 둔 내용은 다음부터 카드 뒷면에 같이 나와요.</p>
+      <textarea id="memo" placeholder="연상 메모 (어원, 말장난, 떠오르는 장면)">${esc(n.memo)}</textarea>
+      <textarea id="sentence" placeholder="이 단어로 문장 1개 만들기" lang="ja">${esc(n.sentence)}</textarea>
+      <div class="two"><button class="btn ghost" data-a="followPrev">이전</button><button class="btn" data-a="followNext">다음</button></div>`;
+  }
+  return h;
+}
+
+// ── Grammar questions (해설은 유하다요 해설집 구성) ─────────────────────────────
+
+function passageHtml(q, glossOn) {
+  const text = q.passage.text;
+  const parts = text.split(/(［\d+］)/);
+  const body = parts.map(part => {
+    const m = part.match(/^［(\d+)］$/);
+    if (m) return `<span class="blank-no ${Number(m[1]) === q.number ? 'cur' : ''}">${m[1]}</span>`;
+    return glossText(part, q.glosses, q.id, glossOn);
+  }).join('').split('\n').map(line => `<p>${line}</p>`).join('');
+  return `<div class="passage jp">${q.passage.title ? `<div class="passage-title">${esc(q.passage.title)}</div>` : ''}${body}</div>`;
+}
+
+// Choices are shuffled on screen, so explanations write choice numbers as {c0}…{c3}
+// (index in the data) and get the number shown on screen.
+const withNumbers = (text, order) => esc(text).replace(/\{c(\d)\}/g, (_, i) => String(order.indexOf(Number(i)) + 1));
+
+function explanation(item, q) {
+  const ids = q.grammarIds || [item.id], order = S.card.order;
+  let h = `<div class="expl">${ids.filter(id => G[id]).map(id => `<button class="gram-link" data-a="sheet" data-v="${esc(id)}">문법 - ${esc(gLabel(G[id]))} ›</button>`).join('')}`;
+  if (q.translation) h += `<div class="expl-box"><div class="ko-tr">${esc(q.translation)}</div>${(q.choicesKo || []).length ? `<ol class="ko-choices">${order.map(i => `<li class="${i === q.answer ? 'ans' : ''}">${esc(q.choicesKo[i])}</li>`).join('')}</ol>` : ''}</div>`;
+  h += `<div class="expl-row"><span class="tag">해설</span><div>${withNumbers(q.explanation, order)}</div></div>`;
+  if ((q.expressions || []).length) h += `<div class="expl-row"><span class="tag">표현</span><div>${q.expressions.map(x => `<span class="jp">${esc(x.jp)}</span> ${esc(x.ko)}`).join(' | ')}</div></div>`;
+  const words = (q.glosses || []).filter(g => !g.hideInList);
+  if (words.length) h += `<div class="expl-row"><span class="tag">단어</span><div class="word-list">${words.map(g => `${glossWord(g, q.id, g.d || g.t)}<span class="jp">${g.r ? `(${esc(g.r)})` : ''}</span> ${esc(g.m)}`).join(' | ')}</div></div>`;
+  if (q.source) {
+    const s = q.source;
+    h += `<details class="source"><summary>출처</summary><div>${esc([s.name, s.date].filter(Boolean).join(' · '))}${s.url ? `<br><span class="url">${esc(s.url)}</span>` : ''}${s.note ? `<br>${esc(s.note)}` : ''}</div></details>`;
+  }
+  return h + '</div>';
+}
+
+function grammarView(item) {
+  const k = S.card, q = Q[item.qid];
+  const answered = k.picked !== null;
+  let h = `<div class="badges">${pill(QTYPE[q.type], 'purple')}${item.rep ? pill('다시 풀기', 'orange') : ''}</div>`;
+  if (q.type === 'passage' && q.passage) h += passageHtml(q, true) + `<div class="q-no">${q.number}번 빈칸에 들어갈 말</div>`;
+  else h += `<div class="prompt jp">${glossText(q.prompt, q.glosses, q.id, true)}</div>`;
+  h += '<div class="choices">' + k.order.map((ci, pos) => {
+    let cls = 'choice';
+    if (answered) cls += ci === q.answer ? ' right' : ci === k.picked ? ' wrong' : ' dim';
+    const mark = !answered ? '' : ci === q.answer ? '<span class="good-text">●</span>' : ci === k.picked ? '<span class="bad-text">✕</span>' : '';
+    // Before answering, the choices are not tappable for meanings: they would give the answer away.
+    const label = answered ? glossText(q.choices[ci], q.glosses, q.id, true) : esc(q.choices[ci]);
+    return `<div class="${cls}" ${answered ? '' : `role="button" tabindex="0" data-a="pick" data-v="${ci}"`}><span class="no">${pos + 1}</span><span class="tx jp">${label}</span>${mark}</div>`;
+  }).join('') + '</div>';
+  if (answered) {
+    if (k.picked === q.answer) {
+      h += `<button class="link" data-a="toggleExpl">${k.showExpl ? '해설 접기 ▴' : '해설 보기 ▾'}</button>${k.showExpl ? explanation(item, q) : ''}
+        <div class="b">얼마나 쉬웠나요?</div><div class="ease"><button class="h" data-a="ease" data-v="h">어려움</button><button class="n" data-a="ease" data-v="n">보통</button><button class="e" data-a="ease" data-v="e">쉬움</button></div>`;
+    } else {
+      h += explanation(item, q) + `<button class="btn" data-a="gWrong">다음</button>`;
+    }
+  }
+  return h;
+}
+
+export function view(wide) {
+  const item = S.queue[S.idx], total = S.queue.length;
+  let body;
+  if (!item) {
+    body = `<div class="done"><div class="done-mark">✓</div><h2>${total ? '오늘 복습 끝!' : '지금 복습할 카드가 없어요'}</h2></div>
+      ${total ? `<div class="result"><div class="tile center"><span class="n good-text">${S.correct}</span><span class="l">맞힘</span></div><div class="tile center"><span class="n bad-text">${S.wrong}</span><span class="l">틀림</span></div></div>` : ''}
+      ${S.info ? `<div class="info">${esc(S.info)}</div>` : ''}
+      ${S.susp.length ? `<div class="expl"><b>보류함으로 옮긴 악성 단어</b><span class="muted">6번 틀린 카드는 잠시 빼 두었어요.</span>${S.susp.map(key => `<div>· ${esc(itemTitle(refFromKey(key)))}</div>`).join('')}</div>` : ''}
+      <button class="btn" data-a="closeSession">닫기</button>`;
+  } else {
+    const isGram = item.kind === 'g' && Q[item.qid];
+    body = (S.info ? `<div class="info">${esc(S.info)}</div>` : '') + (isGram ? grammarView(item) : flashView(item, wide));
+  }
+  const pct = total ? Math.round(Math.min(S.idx, total) / total * 100) : 100;
+  return `<div class="overlay" role="dialog" aria-label="복습 세션">
+    <div class="session-bar"><button class="link" data-a="closeSession">닫기</button><span class="count">${item ? `${S.idx + 1} / ${total}` : ''}</span><span></span></div>
+    <div class="progress"><i style="width:${pct}%"></i></div>
+    <div class="scroll" id="session-scroll"><div class="inner">${body}</div></div></div>`;
+}

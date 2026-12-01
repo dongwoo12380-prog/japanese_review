@@ -1,0 +1,321 @@
+// Learning progress: card schedules, started days, notes, daily log, word book, settings.
+// "progress" is synced to the private repo; "local" stays on this device.
+
+import * as db from './db.js';
+import { now, startOfDay, dayFrom, dayKey, keyToTime, rid, shuffle } from './util.js';
+import { DAYS, G, KIND, cardsIn, refFromKey, COURSES } from './content.js';
+import { freshCard, packCard, unpackCard, makeBalancer, urgency, applyFlash, applyGrammar, projectLoad } from './schedule.js';
+
+export const DEFAULT_CAP = 30;
+export let state = null;   // synced progress
+export let local = null;   // device-only data
+let saveTimer = null;
+const listeners = new Set();
+export const onChange = fn => listeners.add(fn);
+
+export function deviceId() {
+  let id = db.local('jr-device');
+  if (!id) { id = 'd' + rid(); db.local('jr-device', id); }
+  return id;
+}
+
+const emptyProgress = () => ({
+  version: 2, cards: {}, started: {}, notes: {}, log: {}, wordbook: {},
+  settings: { cap: DEFAULT_CAP, packs: {}, updated: 0 }, updated: 0,
+});
+
+export function normalize(raw) {
+  const s = { ...emptyProgress(), ...(raw || {}) };
+  s.settings = { ...emptyProgress().settings, ...(s.settings || {}) };
+  const cards = {};
+  for (const [k, v] of Object.entries(s.cards || {})) cards[k] = unpackCard(v);
+  s.cards = cards;
+  return s;
+}
+
+export function serialize(s = state) {
+  const cards = {};
+  for (const [k, v] of Object.entries(s.cards)) cards[k] = packCard(v);
+  return { ...s, cards };
+}
+
+export async function load() {
+  state = normalize(await db.get('progress'));
+  local = { gCount: {}, pending: null, dirty: false, lastSync: 0, syncError: '', ...(await db.get('local') || {}) };
+}
+
+export function save(changed = true) {
+  if (changed) { state.updated = now(); local.dirty = true; }
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(flush, 250);
+  listeners.forEach(fn => fn());
+}
+export async function flush() {
+  clearTimeout(saveTimer);
+  await db.set('progress', serialize());
+  await db.set('local', local);
+}
+export function saveLocal() { db.set('local', local); }
+export function replaceState(next) { state = normalize(serialize(next)); }
+
+// ── Days and cards ─────────────────────────────
+
+export function startDay(dayId) {
+  if (state.started[dayId]) return;
+  const t = now(), tomorrow = dayFrom(1, t);
+  state.started[dayId] = t;
+  for (const r of cardsIn(DAYS[dayId].day)) {
+    const p = state.cards[r.key];
+    if (!p) {
+      const c = freshCard(t);
+      if (r.kind === 'g') { c.isNew = false; c.interval = 1; c.due = tomorrow; }
+      state.cards[r.key] = c;
+      continue;
+    }
+    // A word that was already studied in an earlier Day: check it once tomorrow.
+    if (r.kind === 'g' || p.isNew || p.suspended || p.check) continue;
+    if (!p.graduated && p.due <= tomorrow) continue;
+    p.check = { interval: p.interval, due: p.due, graduated: p.graduated, relearning: p.relearning, resume: p.resume };
+    p.graduated = false;
+    p.due = tomorrow;
+  }
+  save();
+}
+
+export function activeCards() {
+  const seen = new Set(), out = [];
+  for (const c of COURSES) for (const d of c.days) {
+    if (!state.started[d.id]) continue;
+    for (const r of cardsIn(d)) {
+      if (seen.has(r.key)) continue;
+      seen.add(r.key);
+      if (state.cards[r.key]) out.push([r, state.cards[r.key]]);
+    }
+  }
+  return out;
+}
+
+const hasQuestions = id => G[id] && G[id].questions && G[id].questions.length > 0;
+export const grammarDoneToday = () => local.gCount[dayKey(now())] || 0;
+export const cap = () => state.settings.cap || DEFAULT_CAP;
+
+function isDue(r, p, t) {
+  if (p.suspended || p.due > t) return false;
+  if (r.kind === 'g') return hasQuestions(r.id);
+  return !p.graduated;
+}
+
+export function summary() {
+  const t = now(), s = { n: 0, f: 0, g: 0, w: 0, overdue: 0 };
+  let gd = 0;
+  for (const [r, p] of activeCards()) {
+    if (!isDue(r, p, t)) continue;
+    if (r.kind === 'g') gd++;
+    else if (p.isNew) s.n++;
+    else { s.f++; if (p.due < startOfDay(t)) s.overdue++; }
+  }
+  const rem = Math.max(0, cap() - grammarDoneToday());
+  s.g = Math.min(gd, rem); s.w = gd - s.g;
+  const pend = local.pending && local.pending.day === dayKey(t) ? local.pending.items : [];
+  s.rep = pend.filter(it => state.cards[it.key] && !state.cards[it.key].suspended).length;
+  s.total = s.n + s.f + s.g;
+  return s;
+}
+
+export function pickQuestion(gid, interval, excluding) {
+  const g = G[gid]; if (!hasQuestions(gid)) return null;
+  let pool = g.questions.slice();
+  if (pool.length > 1 && excluding) pool = pool.filter(q => q.id !== excluding);
+  const pref = pool.filter(q => interval >= 10 ? q.type !== 'blank' : q.type === 'blank');
+  const from = pref.length ? pref : pool;
+  return from[Math.floor(Math.random() * from.length)].id;
+}
+
+// Most urgent first; shuffled inside small groups so word, kanji and grammar stay mixed.
+function orderByUrgency(items, t) {
+  items.sort((a, b) => urgency(b.p, t) - urgency(a.p, t));
+  const out = [];
+  for (let i = 0; i < items.length; i += 15) out.push(...shuffle(items.slice(i, i + 15)));
+  return out;
+}
+
+// Keep the two directions of one word apart (seeing one would give away the other).
+function spreadSiblings(items) {
+  for (let i = 1; i < items.length; i++) {
+    if (items[i].id !== items[i - 1].id) continue;
+    const j = items.findIndex((x, n) => n > i && x.id !== items[i - 1].id);
+    if (j !== -1) [items[i], items[j]] = [items[j], items[i]];
+  }
+  return items;
+}
+
+let uidSeq = 0;
+export const nextUid = () => ++uidSeq;
+
+export function buildSession() {
+  const t = now(), flash = [], gram = [];
+  for (const [r, p] of activeCards()) {
+    if (!isDue(r, p, t)) continue;
+    (r.kind === 'g' ? gram : flash).push({ r, p });
+  }
+  const rem = Math.max(0, cap() - grammarDoneToday());
+  const gPicked = gram.sort((a, b) => urgency(b.p, t) - urgency(a.p, t)).slice(0, rem);
+  const items = spreadSiblings(orderByUrgency(flash.concat(gPicked), t).map(({ r, p }) => ({
+    uid: nextUid(), ...r, rep: false, qid: r.kind === 'g' ? pickQuestion(r.id, p.interval, p.lastQ) : null,
+  })).filter(x => x.kind !== 'g' || x.qid));
+  // Repeats left over from an earlier sitting today come back at the end.
+  const pend = local.pending && local.pending.day === dayKey(t) ? local.pending.items : [];
+  for (const it of pend) if (state.cards[it.key] && !state.cards[it.key].suspended) items.push({ ...it, uid: nextUid() });
+  return items;
+}
+
+export function setPending(items) {
+  local.pending = { day: dayKey(now()), items: items.map(({ kind, id, key, qid }) => ({ kind, id, key, qid, rep: true })) };
+  saveLocal();
+}
+
+export function balancer() { return makeBalancer(state.cards); }
+
+export function gradeFlash(key, grade, bal) {
+  const p = state.cards[key], wasGrad = p.graduated, wasSusp = p.suspended;
+  applyFlash(p, grade, now(), bal);
+  logReview(key, grade === 'k' ? 'c' : grade, p.graduated && !wasGrad);
+  save();
+  return { p, nowSuspended: p.suspended && !wasSusp };
+}
+
+export function gradeGrammar(key, correct, ease, qid, bal) {
+  const p = state.cards[key], wasGrad = p.graduated;
+  p.lastQ = qid;
+  applyGrammar(p, correct, ease, now(), bal);
+  logReview(key, correct ? 'c' : 'w', p.graduated && !wasGrad);
+  const k = dayKey(now());
+  local.gCount = { [k]: (local.gCount[k] || 0) + 1 };
+  save();
+  return { p };
+}
+
+// ── Daily log (per device, so two devices merge without double counting) ──────
+
+function logReview(key, result, graduated) {
+  const k = dayKey(now()), dev = deviceId();
+  const day = state.log[k] || (state.log[k] = {});
+  const e = day[dev] || (day[dev] = { w: 0, k: 0, g: 0, c: 0, x: 0, wrong: [], grad: [] });
+  const fam = KIND[refFromKey(key).kind].fam;
+  e[fam]++;
+  if (result === 'c') e.c++; else { e.x++; if (!e.wrong.includes(key)) e.wrong.push(key); }
+  if (graduated && !e.grad.includes(key)) e.grad.push(key);
+}
+
+export function studiedDays() {
+  const set = new Set();
+  for (const [k, devs] of Object.entries(state.log)) if (Object.values(devs).some(e => e.w + e.k + e.g > 0)) set.add(keyToTime(k));
+  Object.values(state.started).forEach(t => set.add(startOfDay(t)));
+  return set;
+}
+
+export function streak() {
+  const days = studiedDays();
+  let d = startOfDay(now());
+  if (!days.has(d)) d = dayFrom(-1, d);
+  let n = 0;
+  while (days.has(d)) { n++; d = dayFrom(-1, d); }
+  return n;
+}
+
+export function dayRecord(t) {
+  const r = { w: 0, k: 0, g: 0, c: 0, x: 0, started: [], wrong: [], grad: [] };
+  for (const e of Object.values(state.log[dayKey(t)] || {})) {
+    for (const f of ['w', 'k', 'g', 'c', 'x']) r[f] += e[f] || 0;
+    for (const x of e.wrong || []) if (!r.wrong.includes(x)) r.wrong.push(x);
+    for (const x of e.grad || []) if (!r.grad.includes(x)) r.grad.push(x);
+  }
+  for (const [id, st] of Object.entries(state.started)) if (startOfDay(st) === startOfDay(t) && DAYS[id]) r.started.push(id);
+  return r;
+}
+
+// ── Load estimate for [학습 시작] ─────────────────────────────
+
+export function loadEstimate(dayId) {
+  const t = now(), entries = [];
+  for (const [r, p] of activeCards()) entries.push({ p, family: r.kind === 'g' ? 'grammar' : 'flash' });
+  const before = projectLoad(entries, t);
+  for (const r of cardsIn(DAYS[dayId].day)) {
+    if (state.cards[r.key]) continue;
+    const p = freshCard(t);
+    if (r.kind === 'g') { p.isNew = false; p.interval = 1; p.due = dayFrom(1, t); }
+    entries.push({ p, family: r.kind === 'g' ? 'grammar' : 'flash' });
+  }
+  const after = projectLoad(entries, t);
+  const stats = c => { const next = c.slice(1); return { avg: Math.round(next.reduce((a, b) => a + b, 0) / next.length), max: Math.max(...next) }; };
+  const s = summary();
+  return { before: stats(before), after: stats(after), backlog: s.overdue };
+}
+
+// ── Notes, word book, settings ─────────────────────────────
+
+export const noteKey = r => KIND[r.kind].fam + ':' + r.id;
+export function saveNote(key, memo, sentence) {
+  if (memo || sentence) state.notes[key] = { memo, sentence, updated: now() };
+  else if (state.notes[key]) state.notes[key] = { memo: '', sentence: '', updated: now() };
+  save();
+}
+
+export const wordKey = g => g.d || g.t;
+export const wordbookList = () => Object.entries(state.wordbook).filter(([, w]) => !w.removed).map(([k, w]) => ({ key: k, ...w })).sort((a, b) => b.added - a.added);
+export const inWordbook = g => { const w = state.wordbook[wordKey(g)]; return !!(w && !w.removed); };
+export function addWord(g, from) {
+  state.wordbook[wordKey(g)] = { t: g.d || g.t, r: g.r || '', m: g.m || '', added: now(), from: from || '' };
+  save();
+}
+export function removeWord(key) {
+  const w = state.wordbook[key]; if (!w) return;
+  state.wordbook[key] = { ...w, removed: now() };
+  save();
+}
+
+export function setSetting(k, v) { state.settings[k] = v; state.settings.updated = now(); save(); }
+export function setPackVisible(packId, on) { state.settings.packs = { ...state.settings.packs, [packId]: on }; state.settings.updated = now(); save(); }
+
+export function unsuspend(key) {
+  const p = state.cards[key];
+  Object.assign(p, { suspended: false, lapses: 0, relearning: false, isNew: true, interval: 0, due: startOfDay(now()), check: null, last: now() });
+  save();
+}
+
+// ── Merging two copies (two devices, or a backup file) ─────────────────────────────
+
+export function merge(a, b) {
+  const A = normalize(serialize(a)), B = normalize(serialize(b));
+  const out = emptyProgress();
+  const keys = new Set([...Object.keys(A.cards), ...Object.keys(B.cards)]);
+  for (const k of keys) {
+    const x = A.cards[k], y = B.cards[k];
+    out.cards[k] = !x ? y : !y ? x : ((y.last || 0) > (x.last || 0) ? y : x);
+  }
+  for (const k of new Set([...Object.keys(A.started), ...Object.keys(B.started)])) {
+    const x = A.started[k], y = B.started[k];
+    out.started[k] = x && y ? Math.min(x, y) : (x || y);
+  }
+  for (const k of new Set([...Object.keys(A.notes), ...Object.keys(B.notes)])) {
+    const x = A.notes[k], y = B.notes[k];
+    out.notes[k] = !x ? y : !y ? x : ((y.updated || 0) > (x.updated || 0) ? y : x);
+  }
+  for (const day of new Set([...Object.keys(A.log), ...Object.keys(B.log)])) {
+    const x = A.log[day] || {}, y = B.log[day] || {}, merged = {};
+    for (const dev of new Set([...Object.keys(x), ...Object.keys(y)])) {
+      const ex = x[dev], ey = y[dev];
+      const size = e => e ? e.w + e.k + e.g : -1;
+      merged[dev] = size(ey) > size(ex) ? ey : ex;
+    }
+    out.log[day] = merged;
+  }
+  for (const k of new Set([...Object.keys(A.wordbook), ...Object.keys(B.wordbook)])) {
+    const x = A.wordbook[k], y = B.wordbook[k];
+    const stamp = w => w ? Math.max(w.added || 0, w.removed || 0) : -1;
+    out.wordbook[k] = stamp(y) > stamp(x) ? y : x;
+  }
+  out.settings = (B.settings.updated || 0) > (A.settings.updated || 0) ? B.settings : A.settings;
+  out.updated = Math.max(A.updated || 0, B.updated || 0);
+  return out;
+}

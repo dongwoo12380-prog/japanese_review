@@ -1,0 +1,243 @@
+// Screens outside the review session.
+
+import { esc, pill, now, startOfDay, fmtDate, fmtDateTime, daysUntil, dayFrom, getOffsetDays } from './util.js';
+import { COURSES, DAYS, G, KIND, PACKS, QTYPE, gLabel, dayLabel, refFromKey, itemTitle, locate, cardsIn, isVisible } from './content.js';
+import * as store from './store.js';
+import * as sync from './sync.js';
+import { FONTS, currentFont } from './fonts.js';
+
+export const SECTIONS = [
+  ['home', '오늘의 복습', '⌂'], ['courses', '코스', '▤'], ['words', '단어장', '＋'], ['weak', '약점', '△'], ['settings', '설정', '⚙'],
+];
+
+export function homeScreen(ui) {
+  const s = store.summary(), st = store.state;
+  let h = `
+    <div class="tiles">
+      <div class="tile"><span class="dot" style="background:var(--accent)"></span><span class="n">${s.n}</span><span class="l">새 카드</span></div>
+      <div class="tile"><span class="dot" style="background:var(--warn)"></span><span class="n">${s.f}</span><span class="l">단어·한자 복습</span></div>
+      <div class="tile"><span class="dot" style="background:var(--purple)"></span><span class="n">${s.g}</span><span class="l">문법 복습</span></div>
+    </div>`;
+  if (s.w) h += `<p class="muted">문법 ${s.w}개는 하루 상한(${store.cap()}문항) 때문에 내일로 넘어가요.</p>`;
+  if (s.overdue) h += `<p class="muted">밀린 카드 ${s.overdue}장이 있어요. 오래 밀린 것보다 간격이 짧은 카드가 먼저 나와요.</p>`;
+  s.rep = s.rep || 0;
+  const any = s.total + s.rep;
+  const label = s.total ? `복습 시작 (${s.total}장${s.rep ? ` + 다시 보기 ${s.rep}장` : ''})` : s.rep ? `다시 보기 이어 하기 (${s.rep}장)` : '오늘 복습 끝!';
+  h += `<button class="btn" data-a="startSession" ${any ? '' : 'disabled'}>${label}</button>`;
+  if (any) h += '<p class="muted">중간에 닫아도 채점한 카드는 저장돼요. 나중에 다시 누르면 남은 카드부터 이어져요.</p>';
+  if (!Object.keys(st.started).length) h += '<p class="info">코스에서 Day를 골라 [학습 시작]을 누르면 그날부터 복습이 시작돼요.</p>';
+  if (store.local.syncError) h += `<p class="info warn-text">동기화: ${esc(store.local.syncError)}</p>`;
+  return h + calendarView(ui);
+}
+
+function calendarView(ui) {
+  if (ui.month === null) { const d = new Date(now()); ui.month = new Date(d.getFullYear(), d.getMonth(), 1).getTime(); }
+  const m = new Date(ui.month), y = m.getFullYear(), mo = m.getMonth();
+  const lead = m.getDay(), count = new Date(y, mo + 1, 0).getDate();
+  const days = store.studiedDays(), today = startOfDay(now()), st = store.streak();
+  let cells = ['일', '월', '화', '수', '목', '금', '토'].map(w => `<span class="cal-wd">${w}</span>`).join('');
+  for (let i = 0; i < lead; i++) cells += '<span></span>';
+  for (let d = 1; d <= count; d++) {
+    const t = new Date(y, mo, d).getTime();
+    const cls = ['cal-day', days.has(t) ? 'on' : '', t === today ? 'today' : '', ui.selDay === t ? 'sel' : ''].join(' ');
+    cells += `<button class="${cls}" data-a="selDay" data-v="${t}" aria-label="${mo + 1}월 ${d}일${days.has(t) ? ', 공부함' : ''}">${d}</button>`;
+  }
+  return `<section class="cal" aria-label="학습 기록 달력">
+    <div class="cal-head"><span class="streak ${st ? '' : 'none'}">${st ? `${st}일 연속` : '오늘 시작해 볼까요?'}</span>
+      <span class="cal-nav"><button data-a="month" data-v="-1" aria-label="이전 달">‹</button><b>${y}년 ${mo + 1}월</b><button data-a="month" data-v="1" aria-label="다음 달">›</button></span></div>
+    <div class="cal-grid">${cells}</div>
+    ${ui.selDay !== null ? dayRecordView(ui.selDay) : ''}</section>`;
+}
+
+function dayRecordView(t) {
+  const r = store.dayRecord(t), d = new Date(t);
+  let h = `<div class="cal-rec"><b>${d.getFullYear()}년 ${fmtDate(t)}</b>`;
+  if (!r.w && !r.k && !r.g && !r.started.length) return h + '<p class="muted">이날은 공부한 기록이 없어요.</p></div>';
+  h += `<div class="cal-stats"><span><b>${r.w}</b>단어</span><span><b>${r.k}</b>한자</span><span><b>${r.g}</b>문법</span></div><div>맞힘 ${r.c} · 틀림 ${r.x}</div>`;
+  h += r.started.map(id => `<div>▶ ${esc(DAYS[id].course.title)} ${esc(dayLabel(DAYS[id].day))} 시작</div>`).join('');
+  const link = (key, cls) => { const to = locate(key); return to ? `<button class="link ${cls}" data-a="push" data-v="${esc(to)}">${esc(itemTitle(refFromKey(key)))} ›</button>` : `<div>${esc(itemTitle(refFromKey(key)))}</div>`; };
+  if (r.wrong.length) h += '<b class="sub">틀린 항목</b>' + r.wrong.map(k => link(k, 'bad-text')).join('');
+  if (r.grad.length) h += '<b class="sub">졸업·마스터</b>' + r.grad.map(k => link(k, 'good-text')).join('');
+  return h + '</div>';
+}
+
+export function coursesScreen() {
+  if (!COURSES.length) return '<p class="info">아직 책 데이터가 없어요. 설정에서 GitHub를 연결하면 비공개 저장소의 데이터를 받아요.</p>';
+  const byPack = new Map();
+  for (const c of COURSES) { if (!byPack.has(c.pack)) byPack.set(c.pack, []); byPack.get(c.pack).push(c); }
+  let h = '';
+  for (const [pack, list] of byPack) {
+    h += `<div class="group-title">${esc(pack.title)}${pack.temporary ? ' · 임시' : ''}</div><div class="group">` + list.map(c => {
+      const started = c.days.filter(d => store.state.started[d.id]).length;
+      return `<button class="row" data-a="push" data-v="course:${esc(c.id)}"><span class="grow"><span class="t">${esc(c.title)}</span><br><span class="s">${c.days.length}개 단위 · 시작 ${started}개</span></span><span class="chev">›</span></button>`;
+    }).join('') + '</div>';
+  }
+  return h;
+}
+
+export function daysScreen(courseId) {
+  const c = COURSES.find(x => x.id === courseId);
+  if (!c) return '<p class="info">이 코스를 찾을 수 없어요.</p>';
+  return '<div class="group">' + c.days.map(d => {
+    const st = store.state.started[d.id];
+    const n = cardsIn(d).length / (c.kind === 'grammar' ? 1 : 2);
+    const pages = d.pages ? ` · ${esc(d.pages)}쪽` : '';
+    return `<button class="row" data-a="push" data-v="day:${esc(d.id)}"><span class="grow"><span class="t">${esc(dayLabel(d))}</span> <span class="s">${n}개${pages}</span></span>${st ? pill('✓ ' + fmtDate(st), 'green') : '<span class="s">시작 전</span>'}<span class="chev">›</span></button>`;
+  }).join('') + '</div>';
+}
+
+function cardStatus(keys) {
+  const ps = keys.map(k => store.state.cards[k]).filter(Boolean);
+  if (!ps.length) return '';
+  if (ps.some(p => p.suspended)) return pill('보류', 'orange');
+  if (ps.every(p => p.graduated)) return pill('졸업', 'green');
+  const soon = Math.min(...ps.filter(p => !p.graduated).map(p => daysUntil(p.due)));
+  return pill(soon <= 0 ? '오늘' : `${soon}일 뒤`, 'indigo');
+}
+
+export function dayScreen(dayId, ui) {
+  const e = DAYS[dayId];
+  if (!e) return '<p class="info">이 Day를 찾을 수 없어요.</p>';
+  const { course: c, day: d } = e;
+  const st = store.state.started[d.id];
+  const gram = c.kind === 'grammar';
+  let start;
+  if (st) start = `<div class="row"><span class="grow good-text">✓ ${fmtDate(st)}에 시작했어요</span></div>`;
+  else if (ui.confirmDay === d.id) {
+    const est = store.loadEstimate(d.id);
+    start = `<div class="row confirm"><div class="grow">
+        <b>${esc(dayLabel(d))} 학습을 시작할까요?</b>
+        <p class="muted">시작하면 앞으로 30일 동안 하루 복습이 평균 약 ${est.after.avg}장(가장 많은 날 ${est.after.max}장)이 돼요. 지금은 평균 약 ${est.before.avg}장이에요.</p>
+        ${est.backlog ? `<p class="warn-text">밀린 복습이 ${est.backlog}장 있어요. 먼저 복습하고 시작해도 돼요.</p>` : ''}
+      </div><div class="confirm-btns"><button class="btn small" data-a="startDay" data-v="${esc(d.id)}">시작</button><button class="btn small ghost" data-a="cancelDay">취소</button></div></div>`;
+  } else {
+    start = `<button class="row" data-a="askDay" data-v="${esc(d.id)}"><span class="grow"><span class="t accent-text">▶ ${gram ? '책·수업에서 배웠어요 · 복습 시작' : '학습 시작'}</span><br><span class="s">${gram ? '누르면 내일부터 이 Day의 문법 복습이 시작돼요.' : '누르면 오늘 복습에 이 Day의 새 카드가 들어가요.'}</span></span></button>`;
+  }
+  let html = `<div class="group">${start}</div>`;
+  if (d.words) html += `<div class="group-title">단어 ${d.words.length}개</div><div class="group">` + d.words.map(w => `<div class="row"><span class="grow"><span class="t jp word">${esc(w.word)}</span><br><span class="s jp">${esc(w.reading)}</span></span><span class="meaning">${esc(w.meaning)}</span>${cardStatus(['wj:' + w.id, 'wk:' + w.id])}</div>`).join('') + '</div>';
+  if (d.kanji) html += `<div class="group-title">한자</div><div class="group">` + d.kanji.map(k => `<div class="row"><span class="kanji-row jp">${esc(k.character)}</span><span class="grow"><span class="jp">음 ${esc((k.onyomi || []).join('・') || '-')}　훈 ${esc((k.kunyomi || []).join('・') || '-')}</span><br><span class="s">${esc([k.koreanReading, k.meaning].filter(Boolean).join(' · '))}</span></span>${cardStatus(['kj:' + k.id, 'km:' + k.id])}</div>`).join('') + '</div>';
+  if (d.grammar) html += `<div class="group-title">문법</div><div class="group">` + d.grammar.map(g => `<button class="row" data-a="push" data-v="gram:${esc(g.id)}"><span class="grow"><span class="t">${esc(gLabel(g))}</span><br><span class="s">${esc(g.meaning || '')}${(g.questions || []).length ? '' : ' · 문제 준비 중'}</span></span>${cardStatus(['g:' + g.id])}<span class="chev">›</span></button>`).join('') + '</div>';
+  return html;
+}
+
+export function gramScreen(gid) {
+  const g = G[gid];
+  if (!g) return '<p class="info">이 문법을 찾을 수 없어요.</p>';
+  const p = store.state.cards['g:' + gid];
+  const qs = g.questions || [];
+  const types = [...new Set(qs.map(q => QTYPE[q.type]))].join(', ');
+  let h = `<div class="gram-head"><div class="gram-title jp">${esc(g.title)}</div>${g.meaning ? `<div class="gram-mean">${esc(g.meaning)}</div>` : ''}</div>`;
+  if (g.description) h += `<div class="group"><div class="row">${esc(g.description)}</div></div>`;
+  if (g.tip) h += `<div class="tip"><b>TIP</b> ${esc(g.tip)}</div>`;
+  if (g.connection) h += `<div class="group-title">접속</div><div class="group"><div class="row jp">${esc(g.connection)}</div></div>`;
+  if ((g.examples || []).length) h += `<div class="group-title">예문</div><div class="group">${g.examples.map(ex => `<div class="row"><span class="grow"><span class="jp ex-jp">${esc(ex.jp)}</span><br><span class="s">${esc(ex.ko)}</span></span></div>`).join('')}</div>`;
+  h += `<div class="group-title">연결된 문제</div><div class="group"><div class="row">${qs.length ? `${qs.length}개 · ${esc(types)}` : '아직 문제를 준비하는 중이에요. 문제가 생기면 복습에 나와요.'}</div></div>`;
+  h += `<div class="group-title">내 복습 상태</div><div class="group">${p ? `
+      <div class="row"><span class="grow">상태</span>${p.graduated ? '마스터' : '복습 중'}</div>
+      <div class="row"><span class="grow">지금 간격</span>${p.interval}일</div>
+      <div class="row"><span class="grow">다음 복습</span>${fmtDate(p.due)}</div>
+      <div class="row"><span class="grow">틀린 횟수</span>${p.lapses}번</div>` : '<div class="empty">아직 복습을 시작하지 않았어요.</div>'}</div>`;
+  if (g.page) h += `<p class="src">교재 ${esc(g.page)}쪽</p>`;
+  return h;
+}
+
+export function weakScreen() {
+  const entries = Object.entries(store.state.cards).map(([key, p]) => ({ r: refFromKey(key), p })).filter(x => KIND[x.r.kind]);
+  const flash = entries.filter(x => x.r.kind !== 'g' && Object.keys(x.p.wrongParts).length)
+    .map(x => ({ ...x, parts: Object.entries(x.p.wrongParts).sort((a, b) => b[1] - a[1]), total: Object.values(x.p.wrongParts).reduce((a, b) => a + b, 0) }))
+    .sort((a, b) => b.total - a.total).slice(0, 100);
+  const gram = entries.filter(x => x.r.kind === 'g' && x.p.lapses > 0).sort((a, b) => b.p.lapses - a.p.lapses);
+  const susp = entries.filter(x => x.p.suspended).length;
+  return `
+    <div class="group"><button class="row" data-a="push" data-v="susp:"><span class="grow">보류함</span><span class="s">${susp}장</span><span class="chev">›</span></button></div>
+    <div class="group-title">자주 틀린 곳 · 단어·한자</div><div class="group">${flash.length ? flash.map(x => `<div class="row"><span class="grow"><span class="t">${esc(itemTitle(x.r))}</span><br><span class="s">${esc(KIND[x.r.kind].label)}</span><br><span class="warn-text small">${x.parts.map(([n, c]) => `${esc(n)} ${c}번`).join(' · ')}</span></span></div>`).join('') : '<div class="empty">아직 △로 체크한 기록이 없어요.</div>'}</div>
+    <div class="group-title">자주 틀리는 문법</div><div class="group">${gram.length ? gram.map(x => `<button class="row" data-a="push" data-v="gram:${esc(x.r.id)}"><span class="grow">${esc(itemTitle(x.r))}</span><span class="bad-text">${x.p.lapses}번</span><span class="chev">›</span></button>`).join('') : '<div class="empty">아직 틀린 문법이 없어요.</div>'}</div>`;
+}
+
+export function suspScreen() {
+  const list = Object.entries(store.state.cards).filter(([, p]) => p.suspended).map(([k]) => refFromKey(k)).filter(r => KIND[r.kind]);
+  return `<div class="group">${list.length ? list.map(r => `<div class="row"><span class="grow"><span class="t">${esc(itemTitle(r))}</span><br><span class="s">${esc(KIND[r.kind].label)}</span></span><button class="btn small ghost" data-a="unsusp" data-v="${esc(r.key)}">다시 꺼내기</button></div>`).join('') : '<div class="empty">보류함이 비어 있어요.</div>'}</div>
+    <p class="muted">6번 틀린 카드는 여기로 옮겨져 복습에 나오지 않아요. 다시 꺼내면 새 카드처럼 처음부터 시작해요.</p>`;
+}
+
+export function wordsScreen() {
+  const list = store.wordbookList();
+  let h = '<p class="muted">문법 문제를 풀다가 모르는 단어를 누르고 [+]로 모은 단어예요. 오늘의 복습과는 따로, 원할 때 넘겨 봐요.</p>';
+  h += `<button class="btn" data-a="flipStart" ${list.length ? '' : 'disabled'}>단어장 넘겨보기 (${list.length}개)</button>`;
+  h += `<div class="group">${list.length ? list.map(w => `<div class="row"><span class="grow"><span class="t jp word">${esc(w.t)}</span><br><span class="s jp">${esc(w.r)}</span></span><span class="meaning">${esc(w.m)}</span><button class="icon-btn" data-a="removeWord" data-v="${esc(w.key)}" aria-label="${esc(w.t)} 삭제">✕</button></div>`).join('') : '<div class="empty">아직 모은 단어가 없어요.</div>'}</div>`;
+  return h;
+}
+
+export function settingsScreen(ui) {
+  const c = sync.config(), st = store.state;
+  const last = store.local.lastSync ? fmtDateTime(store.local.lastSync) : '아직 없음';
+  let h = `
+    <div class="group-title">문법</div>
+    <div class="group"><div class="row"><span class="grow">문법 하루 상한</span><span class="stepper"><button data-a="cap" data-v="-5" aria-label="5 줄이기">−</button><b>${store.cap()}문항</b><button data-a="cap" data-v="5" aria-label="5 늘리기">＋</button></span></div></div>
+    <p class="muted">남은 문법 복습은 다음 날로 넘어가요.</p>
+
+    <div class="group-title">GitHub 연결</div>
+    <form class="group form" data-form="github" autocomplete="off">
+      <label class="field"><span>사용자 이름</span><input name="owner" value="${esc(c.owner)}" autocapitalize="off" spellcheck="false"></label>
+      <label class="field"><span>데이터 저장소</span><input name="repo" value="${esc(c.repo)}" autocapitalize="off" spellcheck="false" placeholder="예: japanese-data"></label>
+      <label class="field"><span>토큰</span><input name="token" type="password" placeholder="${c.token ? '저장됨 (바꿀 때만 입력)' : 'github_pat_…'}" autocapitalize="off" spellcheck="false"></label>
+      <div class="form-btns"><button class="btn small" type="submit">저장하고 연결 확인</button>${c.token ? '<button class="btn small ghost" type="button" data-a="forgetToken">이 기기에서 토큰 지우기</button>' : ''}</div>
+      ${ui.ghMsg ? `<p class="info">${esc(ui.ghMsg)}</p>` : ''}
+    </form>
+    <p class="muted">토큰은 이 기기에만 저장돼요. 데이터 저장소 하나에 Contents 읽기·쓰기만 허용한 토큰을 쓰세요.</p>
+
+    <div class="group-title">동기화</div>
+    <div class="group">
+      <div class="row"><span class="grow">마지막 동기화</span><span class="s">${esc(last)}</span></div>
+      <div class="row"><span class="grow">올리지 않은 기록</span><span class="s">${store.local.dirty ? '있음' : '없음'}</span></div>
+      ${store.local.syncError ? `<div class="row warn-text">${esc(store.local.syncError)}</div>` : ''}
+      <div class="row"><button class="btn small" data-a="syncNow" ${sync.isConfigured() && !sync.status.busy ? '' : 'disabled'}>${sync.status.busy ? '동기화 중…' : '지금 동기화'}</button></div>
+    </div>
+
+    <div class="group-title">백업</div>
+    <div class="group">
+      <button class="row" data-a="exportBackup"><span class="grow">기록 내보내기 (파일 저장)</span><span class="chev">›</span></button>
+      <label class="row file-row"><span class="grow">기록 불러오기 (합치기)</span><input type="file" accept="application/json,.json" data-file="backup"><span class="chev">›</span></label>
+      ${ui.backupMsg ? `<div class="row">${esc(ui.backupMsg)}</div>` : ''}
+    </div>
+
+    <div class="group-title">콘텐츠</div>
+    <div class="group">${PACKS.length ? PACKS.map(p => `<div class="row"><span class="grow"><span class="t">${esc(p.title)}</span><br><span class="s">${p.temporary ? '임시 데이터 · ' : ''}코스 ${p.courses.length}개</span></span><button class="switch" role="switch" aria-checked="${isVisible(p.packId)}" data-a="togglePack" data-v="${esc(p.packId)}" aria-label="${esc(p.title)} 보이기"><i></i></button></div>`).join('') : '<div class="empty">불러온 데이터가 없어요.</div>'}</div>
+
+    <div class="group-title">글꼴</div>
+    <div class="group"><button class="row" data-a="push" data-v="fonts:"><span class="grow">일본어 글꼴</span><span class="s">${esc(FONTS[currentFont()].name)}</span><span class="chev">›</span></button></div>
+
+    <details class="group test">
+      <summary class="row">테스트 도구</summary>
+      <div class="row"><span class="grow">날짜 앞당기기 (복습 일정 확인용)<br><span class="s">${getOffsetDays() ? `지금 +${getOffsetDays()}일` : '꺼짐'} · ${fmtDate(now())}</span></span><button class="btn small ghost" data-a="offset" data-v="1">+1일</button><button class="btn small ghost" data-a="offset" data-v="0">되돌리기</button></div>
+    </details>
+    <p class="src">앱 버전 ${esc(ui.version)} · 기기 ${esc(store.deviceId())}</p>`;
+  return h;
+}
+
+export function fontsScreen() {
+  const cur = currentFont();
+  const sample = `<span class="ruby-pair"><b>経験</b><small>けいけん</small></span> 子供のころからの夢を、ようやくかなえることができた。`;
+  return '<p class="muted">일본어 글자에 쓸 글꼴을 골라요. 한국어는 Pretendard를 써요.</p>' + Object.entries(FONTS).map(([id, f]) => `
+    <button class="font-card ${id === cur ? 'on' : ''}" data-a="setFont" data-v="${id}" aria-pressed="${id === cur}">
+      <span class="font-name">${esc(f.name)}${id === cur ? ' ✓' : ''}</span>
+      <span class="font-sample" style="font-family:${f.stack}">${sample}</span>
+      <span class="font-sample big" style="font-family:${f.stack}">見 観 経 験 確 認</span>
+      <span class="s">${esc(f.note)}</span>
+    </button>`).join('');
+}
+
+export function currentScreen(ui) {
+  const top = ui.stack[ui.stack.length - 1];
+  if (!top) {
+    const title = SECTIONS.find(s => s[0] === ui.section)[1];
+    const body = { home: homeScreen, courses: coursesScreen, words: wordsScreen, weak: weakScreen, settings: settingsScreen }[ui.section](ui);
+    return { title, body };
+  }
+  const i = top.indexOf(':'), type = top.slice(0, i), id = top.slice(i + 1);
+  if (type === 'course') { const c = COURSES.find(x => x.id === id); return { title: c ? c.title : '코스', body: daysScreen(id) }; }
+  if (type === 'day') { const e = DAYS[id]; return { title: e ? `${e.course.title} · ${dayLabel(e.day)}` : 'Day', body: dayScreen(id, ui) }; }
+  if (type === 'susp') return { title: '보류함', body: suspScreen() };
+  if (type === 'fonts') return { title: '일본어 글꼴', body: fontsScreen() };
+  return { title: G[id] ? '문법 - ' + gLabel(G[id]) : '문법', body: gramScreen(id) };
+}
