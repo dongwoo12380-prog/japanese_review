@@ -29,7 +29,9 @@ const emit = () => listeners.forEach(fn => fn());
 
 async function gh(path, opts = {}) {
   const c = config();
-  const res = await fetch(`${API}/repos/${encodeURIComponent(c.owner)}/${encodeURIComponent(c.repo)}/${path}`, {
+  // No trailing slash: GitHub answers 404 for ".../repos/owner/repo/".
+  const base = `${API}/repos/${encodeURIComponent(c.owner)}/${encodeURIComponent(c.repo)}`;
+  const res = await fetch(path ? `${base}/${path}` : base, {
     ...opts,
     cache: 'no-store',
     headers: {

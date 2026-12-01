@@ -10,7 +10,7 @@ import { resetGlosses, getGloss } from './gloss.js';
 import { SECTIONS, currentScreen, gramScreen } from './views.js';
 import { applyFont, setFont, loadAllFontCss } from './fonts.js';
 
-const VERSION = '0.1.0';
+const VERSION = '0.1.1';
 const ui = { section: 'home', stack: [], sheet: null, confirmDay: null, month: null, selDay: null, gloss: null, flip: null, ghMsg: '', backupMsg: '', version: VERSION };
 const app = document.getElementById('app');
 const isWide = () => window.innerWidth >= 820;
