@@ -1,7 +1,7 @@
 // Offline support. App files: network first, cached copy when offline. Fonts: cached once, kept.
 // GitHub API calls are not touched.
 
-const VERSION = 'v0.1.1';
+const VERSION = 'v0.1.2';
 const APP = `app-${VERSION}`;
 const FONTS = 'fonts-v1';
 const SHELL = [

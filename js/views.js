@@ -148,8 +148,12 @@ export function weakScreen() {
     .sort((a, b) => b.total - a.total).slice(0, 100);
   const gram = entries.filter(x => x.r.kind === 'g' && x.p.lapses > 0).sort((a, b) => b.p.lapses - a.p.lapses);
   const susp = entries.filter(x => x.p.suspended).length;
+  const wrongN = store.wrongList().length;
   return `
-    <div class="group"><button class="row" data-a="push" data-v="susp:"><span class="grow">보류함</span><span class="s">${susp}장</span><span class="chev">›</span></button></div>
+    <div class="group">
+      <button class="row" data-a="push" data-v="wrongnote:"><span class="grow"><span class="t">문법 오답노트</span><br><span class="s">틀린 문법 문제를 언제든 다시 풀어요. 복습 일정과는 따로예요.</span></span><span class="s">${wrongN}문제</span><span class="chev">›</span></button>
+      <button class="row" data-a="push" data-v="susp:"><span class="grow">보류함</span><span class="s">${susp}장</span><span class="chev">›</span></button>
+    </div>
     <div class="group-title">자주 틀린 곳 · 단어·한자</div><div class="group">${flash.length ? flash.map(x => `<div class="row"><span class="grow"><span class="t">${esc(itemTitle(x.r))}</span><br><span class="s">${esc(KIND[x.r.kind].label)}</span><br><span class="warn-text small">${x.parts.map(([n, c]) => `${esc(n)} ${c}번`).join(' · ')}</span></span></div>`).join('') : '<div class="empty">아직 △로 체크한 기록이 없어요.</div>'}</div>
     <div class="group-title">자주 틀리는 문법</div><div class="group">${gram.length ? gram.map(x => `<button class="row" data-a="push" data-v="gram:${esc(x.r.id)}"><span class="grow">${esc(itemTitle(x.r))}</span><span class="bad-text">${x.p.lapses}번</span><span class="chev">›</span></button>`).join('') : '<div class="empty">아직 틀린 문법이 없어요.</div>'}</div>`;
 }
@@ -158,6 +162,22 @@ export function suspScreen() {
   const list = Object.entries(store.state.cards).filter(([, p]) => p.suspended).map(([k]) => refFromKey(k)).filter(r => KIND[r.kind]);
   return `<div class="group">${list.length ? list.map(r => `<div class="row"><span class="grow"><span class="t">${esc(itemTitle(r))}</span><br><span class="s">${esc(KIND[r.kind].label)}</span></span><button class="btn small ghost" data-a="unsusp" data-v="${esc(r.key)}">다시 꺼내기</button></div>`).join('') : '<div class="empty">보류함이 비어 있어요.</div>'}</div>
     <p class="muted">6번 틀린 카드는 여기로 옮겨져 복습에 나오지 않아요. 다시 꺼내면 새 카드처럼 처음부터 시작해요.</p>`;
+}
+
+export function wrongNoteScreen() {
+  const list = store.wrongList();
+  let h = '<p class="muted">복습이나 다시 풀기에서 틀린 문법 문제가 모여요. 여기서 푸는 건 연습이라 복습 일정이 바뀌지 않아요. 맞히면 오답노트에서 뺄 수 있어요.</p>';
+  h += `<button class="btn" data-a="practiceAll" ${list.length ? '' : 'disabled'}>전부 다시 풀기 (${list.length}문제)</button>`;
+  if (!list.length) return h + '<div class="group"><div class="empty">틀린 문법 문제가 없어요.</div></div>';
+  const byGram = new Map();
+  for (const x of list) { const gid = x.q.grammarId; if (!byGram.has(gid)) byGram.set(gid, []); byGram.get(gid).push(x); }
+  for (const [gid, xs] of byGram) {
+    h += `<div class="group-title">${esc(G[gid] ? gLabel(G[gid]) : gid)}</div><div class="group">` + xs.map(x => {
+      const text = x.q.prompt || (x.q.passage ? `${x.q.passage.title || '지문'} · ${x.q.number}번 빈칸` : '');
+      return `<button class="row" data-a="practice" data-v="${esc(x.qid)}"><span class="grow"><span class="jp">${esc(text)}</span><br><span class="s">${x.n}번 틀림 · 마지막 ${fmtDate(x.last)}</span></span><span class="accent-text small b">풀기</span></button>`;
+    }).join('') + '</div>';
+  }
+  return h;
 }
 
 export function wordsScreen() {
@@ -238,6 +258,7 @@ export function currentScreen(ui) {
   if (type === 'course') { const c = COURSES.find(x => x.id === id); return { title: c ? c.title : '코스', body: daysScreen(id) }; }
   if (type === 'day') { const e = DAYS[id]; return { title: e ? `${e.course.title} · ${dayLabel(e.day)}` : 'Day', body: dayScreen(id, ui) }; }
   if (type === 'susp') return { title: '보류함', body: suspScreen() };
+  if (type === 'wrongnote') return { title: '문법 오답노트', body: wrongNoteScreen() };
   if (type === 'fonts') return { title: '일본어 글꼴', body: fontsScreen() };
   return { title: G[id] ? '문법 - ' + gLabel(G[id]) : '문법', body: gramScreen(id) };
 }

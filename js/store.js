@@ -3,7 +3,7 @@
 
 import * as db from './db.js';
 import { now, startOfDay, dayFrom, dayKey, keyToTime, rid, shuffle } from './util.js';
-import { DAYS, G, KIND, cardsIn, refFromKey, COURSES } from './content.js';
+import { DAYS, G, Q, KIND, cardsIn, refFromKey, COURSES } from './content.js';
 import { freshCard, packCard, unpackCard, makeBalancer, urgency, applyFlash, applyGrammar, projectLoad } from './schedule.js';
 
 export const DEFAULT_CAP = 30;
@@ -20,7 +20,7 @@ export function deviceId() {
 }
 
 const emptyProgress = () => ({
-  version: 2, cards: {}, started: {}, notes: {}, log: {}, wordbook: {},
+  version: 2, cards: {}, started: {}, notes: {}, log: {}, wordbook: {}, wrongNote: {},
   settings: { cap: DEFAULT_CAP, packs: {}, updated: 0 }, updated: 0,
 });
 
@@ -277,6 +277,24 @@ export function removeWord(key) {
 export function setSetting(k, v) { state.settings[k] = v; state.settings.updated = now(); save(); }
 export function setPackVisible(packId, on) { state.settings.packs = { ...state.settings.packs, [packId]: on }; state.settings.updated = now(); save(); }
 
+// ── Grammar wrong-answer note (outside the review schedule) ─────────────────────────────
+
+export function recordWrong(qid) {
+  if (!qid) return;
+  const e = state.wrongNote[qid] || { n: 0, last: 0, cleared: 0 };
+  state.wrongNote[qid] = { ...e, n: e.n + 1, last: now(), cleared: 0 };
+  save();
+}
+export function clearWrong(qid) {
+  const e = state.wrongNote[qid]; if (!e) return;
+  state.wrongNote[qid] = { ...e, cleared: now() };
+  save();
+}
+export const wrongList = () => Object.entries(state.wrongNote)
+  .filter(([qid, e]) => !e.cleared && Q[qid])
+  .map(([qid, e]) => ({ qid, ...e, q: Q[qid] }))
+  .sort((a, b) => b.last - a.last);
+
 export function unsuspend(key) {
   const p = state.cards[key];
   Object.assign(p, { suspended: false, lapses: 0, relearning: false, isNew: true, interval: 0, due: startOfDay(now()), check: null, last: now() });
@@ -314,6 +332,11 @@ export function merge(a, b) {
     const x = A.wordbook[k], y = B.wordbook[k];
     const stamp = w => w ? Math.max(w.added || 0, w.removed || 0) : -1;
     out.wordbook[k] = stamp(y) > stamp(x) ? y : x;
+  }
+  for (const k of new Set([...Object.keys(A.wrongNote), ...Object.keys(B.wrongNote)])) {
+    const x = A.wrongNote[k], y = B.wrongNote[k];
+    const stamp = e => e ? Math.max(e.last || 0, e.cleared || 0) : -1;
+    out.wrongNote[k] = stamp(y) > stamp(x) ? y : x;
   }
   out.settings = (B.settings.updated || 0) > (A.settings.updated || 0) ? B.settings : A.settings;
   out.updated = Math.max(A.updated || 0, B.updated || 0);

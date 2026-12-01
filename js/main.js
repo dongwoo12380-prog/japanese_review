@@ -1,6 +1,6 @@
 // App shell: navigation, rendering, actions, boot.
 
-import { esc, now, setOffsetDays, getOffsetDays } from './util.js';
+import { esc, now, setOffsetDays, getOffsetDays, shuffle } from './util.js';
 import * as db from './db.js';
 import { setPacks, G, gLabel, wordLocation, refFromKey } from './content.js';
 import * as store from './store.js';
@@ -10,7 +10,7 @@ import { resetGlosses, getGloss } from './gloss.js';
 import { SECTIONS, currentScreen, gramScreen } from './views.js';
 import { applyFont, setFont, loadAllFontCss } from './fonts.js';
 
-const VERSION = '0.1.1';
+const VERSION = '0.1.2';
 const ui = { section: 'home', stack: [], sheet: null, confirmDay: null, month: null, selDay: null, gloss: null, flip: null, ghMsg: '', backupMsg: '', version: VERSION };
 const app = document.getElementById('app');
 const isWide = () => window.innerWidth >= 820;
@@ -29,6 +29,7 @@ async function loadContent() {
 // ── Rendering ─────────────────────────────
 
 function render() {
+  if (!store.state) return;   // still booting
   resetGlosses();
   const wide = isWide();
   const { title, body } = currentScreen(ui);
@@ -144,6 +145,9 @@ const actions = {
   toggleExpl: () => { session.S.card.showExpl = !session.S.card.showExpl; return 'keep'; },
   ease: v => { session.finishGrammar(true, v); return 'session'; },
   gWrong: () => { session.finishGrammar(false, 'n'); return 'session'; },
+  practiceAll: () => { padData = null; session.startPractice(shuffle(store.wrongList().map(x => x.qid))); return 'session'; },
+  practice: v => { padData = null; session.startPractice([v]); return 'session'; },
+  practiceDone: v => { session.finishPractice(v !== 'wrong', v === 'remove'); return 'session'; },
   sheet: v => { ui.sheet = v; },
   closeSheet: () => { ui.sheet = null; },
   clearPad: () => { padData = null; },
