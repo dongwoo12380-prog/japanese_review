@@ -194,6 +194,8 @@ details.test .row { flex-wrap: wrap; }
 .big.ko { font-size: 30px; font-weight: 700; }
 .reading { font-size: 22px; }
 .meaning-big { font-size: 24px; font-weight: 700; }
+.syn { align-self: stretch; background: var(--accent-soft); border-radius: 12px; padding: 8px 12px; font-size: 16px; text-align: left; }
+.syn-mark { color: var(--accent); font-weight: 800; margin-right: 2px; }
 .divider { align-self: stretch; height: 1px; background: var(--line); }
 .kv { align-self: stretch; display: grid; grid-template-columns: 44px 1fr; gap: 4px 10px; text-align: left; align-items: baseline; margin: 0; }
 .kv dt { color: var(--ink-2); font-size: 13px; }

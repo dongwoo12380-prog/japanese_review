@@ -113,6 +113,7 @@ function flashBack(item) {
     if (item.kind === 'wk') h += `<div class="big jp" style="font-size:46px">${esc(w.word)}</div>`;
     h += `<div class="jp reading">${esc(w.reading)}</div>`;
     if (item.kind === 'wj') h += `<div class="meaning-big">${esc(w.meaning)}</div>`;
+    if (w.syn) h += `<div class="syn"><span class="syn-mark">≒</span> <span class="jp">${esc(w.syn.word)}</span> <span class="jp muted">${esc(w.syn.reading)}</span> <span>${esc(w.syn.meaning)}</span></div>`;
     if (w.example) h += `<div class="ex"><div class="jp">${esc(w.example.jp)}</div><div class="muted">${esc(w.example.ko)}</div></div>`;
   } else {
     const k = K[item.id];
