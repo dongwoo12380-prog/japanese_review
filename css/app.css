@@ -122,6 +122,11 @@ h1, h2 { margin: 0; }
 .row .s { color: var(--ink-2); font-size: 13px; }
 .row .word { font-size: 19px; font-weight: 500; }
 .row .meaning { color: var(--ink-2); text-align: right; max-width: 45%; }
+.hid { filter: blur(7px); user-select: none; -webkit-user-select: none; }
+.seg { display: flex; gap: 2px; padding: 2px; background: var(--surface); border-radius: 10px; margin-top: 4px; }
+.seg button { flex: 1; padding: 7px 0; font-size: 14px; border: 0; border-radius: 8px; background: none; color: var(--ink-2); font-weight: 600; }
+.seg button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); }
+.seg-hint { margin: -6px 4px -6px; }
 .pill { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 700; padding: 2px 10px; border-radius: 999px; white-space: nowrap; }
 .pill.indigo, .pill.blue { background: var(--accent-soft); color: var(--accent); }
 .pill.orange { background: var(--warn-soft); color: var(--warn); }

@@ -114,7 +114,22 @@ export function dayScreen(dayId, ui) {
     start = `<button class="row" data-a="askDay" data-v="${esc(d.id)}"><span class="grow"><span class="t accent-text">▶ ${gram ? '책·수업에서 배웠어요 · 복습 시작' : '학습 시작'}</span><br><span class="s">${gram ? '누르면 내일부터 이 Day의 문법 복습이 시작돼요.' : '누르면 오늘 복습에 이 Day의 새 카드가 들어가요.'}</span></span></button>`;
   }
   let html = `<div class="group">${start}</div>`;
-  if (d.words) html += `<div class="group-title">단어 ${d.words.length}개</div><div class="group">` + d.words.map(w => `<div class="row"><span class="grow"><span class="t jp word">${esc(w.word)}</span><br><span class="s jp">${esc(w.reading)}</span></span><span class="meaning">${esc(w.meaning)}${w.syn ? `<br><span class="jp small">≒ ${esc(w.syn.word)}</span>` : ''}</span>${cardStatus(['wj:' + w.id, 'wk:' + w.id])}</div>`).join('') + '</div>';
+  if (d.words) {
+    const mode = ui.wordView || 'all';
+    const seg = [['all', '전체'], ['jp', '일본어만'], ['ko', '한글만']].map(([v, l]) => `<button data-a="wordView" data-v="${v}" aria-pressed="${mode === v}">${l}</button>`).join('');
+    html += `<div class="group-title">단어 ${d.words.length}개</div><div class="seg" role="group" aria-label="단어 보기">${seg}</div>`;
+    if (mode !== 'all') html += `<p class="muted small seg-hint">가려진 부분은 눌러서 확인해요.</p>`;
+    html += `<div class="group">` + d.words.map(w => {
+      const open = mode === 'all' || ui.reveal.has(w.id);
+      const hideJp = mode === 'ko' && !open, hideKo = mode === 'jp' && !open;
+      const jp = mode === 'jp' && !open
+        ? `<span class="t jp word">${esc(w.word)}</span>`
+        : `<span class="t jp word${hideJp ? ' hid' : ''}">${esc(w.word)}</span><br><span class="s jp${hideJp ? ' hid' : ''}">${esc(w.reading)}</span>`;
+      const ko = `<span class="meaning${hideKo ? ' hid' : ''}">${esc(w.meaning)}${w.syn ? `<br><span class="jp small${hideJp ? ' hid' : ''}">≒ ${esc(w.syn.word)}</span>` : ''}</span>`;
+      const inner = `<span class="grow">${jp}</span>${ko}${cardStatus(['wj:' + w.id, 'wk:' + w.id])}`;
+      return mode === 'all' ? `<div class="row">${inner}</div>` : `<button class="row" data-a="reveal" data-v="${esc(w.id)}" aria-expanded="${open}">${inner}</button>`;
+    }).join('') + '</div>';
+  }
   if (d.kanji) html += `<div class="group-title">한자</div><div class="group">` + d.kanji.map(k => `<div class="row"><span class="kanji-row jp">${esc(k.character)}</span><span class="grow"><span class="jp">음 ${esc((k.onyomi || []).join('・') || '-')}　훈 ${esc((k.kunyomi || []).join('・') || '-')}</span><br><span class="s">${esc([k.koreanReading, k.meaning].filter(Boolean).join(' · '))}</span></span>${cardStatus(['kj:' + k.id, 'km:' + k.id])}</div>`).join('') + '</div>';
   if (d.grammar) html += `<div class="group-title">문법</div><div class="group">` + d.grammar.map(g => `<button class="row" data-a="push" data-v="gram:${esc(g.id)}"><span class="grow"><span class="t">${esc(gLabel(g))}</span><br><span class="s">${esc(g.meaning || '')}${(g.questions || []).length ? '' : ' · 문제 준비 중'}</span></span>${cardStatus(['g:' + g.id])}<span class="chev">›</span></button>`).join('') + '</div>';
   return html;

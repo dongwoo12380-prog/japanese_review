@@ -15,7 +15,7 @@ function newCardState(item) {
 
 export function start() {
   const queue = store.buildSession();
-  S = { queue, idx: 0, correct: 0, wrong: 0, susp: [], reps: {}, info: '', bal: store.balancer() };
+  S = { queue, idx: 0, correct: 0, wrong: 0, susp: [], reps: {}, info: '', bal: store.balancer(), done0: store.doneToday() };
   if (queue.length) S.card = newCardState(queue[0]);
   savePending();
 }
@@ -42,15 +42,36 @@ function savePending() {
   store.setPending(S.queue.slice(S.idx).filter(x => x.rep));
 }
 function advance() {
+  if (!S.practice) store.markDone();
   S.idx++;
   if (S.idx < S.queue.length) S.card = newCardState(S.queue[S.idx]);
   savePending();
 }
+// A repeat goes to a random later spot (at least 10 cards ahead when possible), not to the end,
+// so repeats do not come back in the same order as the first pass.
 function requeue(item, qid) {
   const n = S.reps[item.key] || 0;
   if (n >= 3) return;
   S.reps[item.key] = n + 1;
-  S.queue.push({ uid: store.nextUid(), kind: item.kind, id: item.id, key: item.key, rep: true, qid });
+  const rep = { uid: store.nextUid(), kind: item.kind, id: item.id, key: item.key, rep: true, qid };
+  const len = S.queue.length, lo = Math.min(len, S.idx + 11), gap = store.sibGap(len);
+  const near = pos => S.queue.slice(Math.max(0, pos - gap), pos + gap).some(x => store.sibKey(x) === store.sibKey(rep));
+  let pos = len;
+  for (let tries = 0; tries < 12; tries++) {
+    const p = lo + Math.floor(Math.random() * (len - lo + 1));
+    if (!near(p)) { pos = p; break; }
+  }
+  S.queue.splice(pos, 0, rep);
+}
+// New word/kanji cards always come back once as a repeat, so they are counted from the start
+// (otherwise the total grows by one after every new card).
+function expectedRepeats() {
+  let n = 0;
+  for (let i = S.idx; i < S.queue.length; i++) {
+    const x = S.queue[i], p = store.state.cards[x.key];
+    if (!x.rep && x.kind !== 'g' && p && p.isNew && !(S.reps[x.key] >= 3)) n++;
+  }
+  return n;
 }
 function nextInfo(p) {
   if (p.suspended) return '6번 틀려서 보류함으로 옮겼어요';
@@ -232,9 +253,11 @@ export function view(wide) {
     const isGram = item.kind === 'g' && Q[item.qid];
     body = (S.info ? `<div class="info">${esc(S.info)}</div>` : '') + (isGram ? grammarView(item) : flashView(item, wide));
   }
-  const pct = total ? Math.round(Math.min(S.idx, total) / total * 100) : 100;
+  // Count today's cards across sittings: finished earlier today + this queue + repeats still to come.
+  const done0 = S.practice ? 0 : S.done0, all = done0 + total + (S.practice ? 0 : expectedRepeats());
+  const pct = all ? Math.round(Math.min(done0 + S.idx, all) / all * 100) : 100;
   return `<div class="overlay" role="dialog" aria-label="복습 세션">
-    <div class="session-bar"><button class="link" data-a="closeSession">닫기</button><span class="count">${item ? `${S.idx + 1} / ${total}` : ''}</span><span></span></div>
+    <div class="session-bar"><button class="link" data-a="closeSession">닫기</button><span class="count">${item ? `${done0 + S.idx + 1} / ${all}` : ''}</span><span></span></div>
     <div class="progress"><i style="width:${pct}%"></i></div>
     <div class="scroll" id="session-scroll"><div class="inner">${body}</div></div></div>`;
 }

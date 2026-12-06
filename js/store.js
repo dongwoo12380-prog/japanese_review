@@ -131,22 +131,29 @@ export function pickQuestion(gid, interval, excluding) {
   return from[Math.floor(Math.random() * from.length)].id;
 }
 
-// Most urgent first; shuffled inside small groups so word, kanji and grammar stay mixed.
+// Three tiers: overdue reviews, reviews due today, new cards. Inside a tier the order is fully random,
+// so book order, word/kanji/grammar and the two directions of a word are all mixed.
 function orderByUrgency(items, t) {
-  items.sort((a, b) => urgency(b.p, t) - urgency(a.p, t));
-  const out = [];
-  for (let i = 0; i < items.length; i += 15) out.push(...shuffle(items.slice(i, i + 15)));
-  return out;
+  const tier = x => { const u = urgency(x.p, t); return u > 0 ? 0 : u === 0 ? 1 : 2; };
+  const tiers = [[], [], []];
+  for (const x of items) tiers[tier(x)].push(x);
+  return tiers.flatMap(shuffle);
 }
 
-// Keep the two directions of one word apart (seeing one would give away the other).
+// Cards of the same word or kanji (Japanese→meaning and meaning→Japanese) give each other away,
+// so keep them at least `gap` cards apart when the queue is long enough.
+export const sibKey = x => (x.kind === 'wj' || x.kind === 'wk' ? 'w:' : x.kind === 'kj' || x.kind === 'km' ? 'k:' : 'g:') + x.id;
+export const sibGap = n => Math.min(20, Math.floor(n / 3));
 function spreadSiblings(items) {
-  for (let i = 1; i < items.length; i++) {
-    if (items[i].id !== items[i - 1].id) continue;
-    const j = items.findIndex((x, n) => n > i && x.id !== items[i - 1].id);
-    if (j !== -1) [items[i], items[j]] = [items[j], items[i]];
+  const gap = sibGap(items.length), out = [], last = new Map(), pool = items.slice();
+  while (pool.length) {
+    let i = pool.findIndex(x => !last.has(sibKey(x)) || out.length - last.get(sibKey(x)) > gap);
+    if (i === -1) i = 0;
+    const [x] = pool.splice(i, 1);
+    last.set(sibKey(x), out.length);
+    out.push(x);
   }
-  return items;
+  return out;
 }
 
 let uidSeq = 0;
@@ -160,13 +167,20 @@ export function buildSession() {
   }
   const rem = Math.max(0, cap() - grammarDoneToday());
   const gPicked = gram.sort((a, b) => urgency(b.p, t) - urgency(a.p, t)).slice(0, rem);
-  const items = spreadSiblings(orderByUrgency(flash.concat(gPicked), t).map(({ r, p }) => ({
+  const items = orderByUrgency(flash.concat(gPicked), t).map(({ r, p }) => ({
     uid: nextUid(), ...r, rep: false, qid: r.kind === 'g' ? pickQuestion(r.id, p.interval, p.lastQ) : null,
-  })).filter(x => x.kind !== 'g' || x.qid));
-  // Repeats left over from an earlier sitting today come back at the end.
+  })).filter(x => x.kind !== 'g' || x.qid);
+  // Repeats left over from an earlier sitting today come back at the end, in a new random order.
   const pend = local.pending && local.pending.day === dayKey(t) ? local.pending.items : [];
-  for (const it of pend) if (state.cards[it.key] && !state.cards[it.key].suspended) items.push({ ...it, uid: nextUid() });
-  return items;
+  for (const it of shuffle(pend.slice())) if (state.cards[it.key] && !state.cards[it.key].suspended) items.push({ ...it, uid: nextUid() });
+  return spreadSiblings(items);
+}
+
+// Cards finished today across sittings, so the progress bar does not restart at 0 after closing.
+export const doneToday = () => (local.done && local.done.day === dayKey(now()) ? local.done.n : 0);
+export function markDone() {
+  local.done = { day: dayKey(now()), n: doneToday() + 1 };
+  saveLocal();
 }
 
 export function setPending(items) {
