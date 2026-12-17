@@ -14,9 +14,18 @@ const SPREAD = 0.15;
 
 const nextStep = (iv, ladder) => { const n = ladder.find(x => x > iv); return n === undefined ? null : n; };
 
+// A review done late and still answered correctly earns credit for the time it actually held:
+// the next interval is at least the largest ladder step not longer than half the real gap.
+// e.g. interval 1 reviewed 16 days later → 7 days (not 3). Interval 3 reviewed 6 days later → 7 days (unchanged).
+export function lateCredit(prevLast, t, ladder) {
+  if (!prevLast) return 0;
+  const half = daysBetween(prevLast, t) / 2;
+  return ladder.filter(x => x <= half).pop() || 0;
+}
+
 export const freshCard = t => ({
   interval: 0, due: startOfDay(t), last: null, lapses: 0, isNew: true, relearning: false, resume: 1,
-  graduated: false, suspended: false, wrongParts: {}, lastWrong: [], lastQ: null, check: null,
+  graduated: false, suspended: false, wrongParts: {}, lastWrong: [], lastQ: null, check: null, edited: 0,
 });
 const DEFAULTS = freshCard(0);
 
@@ -66,7 +75,7 @@ const simplePlace = { place: (iv, t) => dayFrom(iv, t), move() {} };
 
 // grade: 'c' correct, 'p' partial (△), 'w' wrong (✕), 'k' already known (new cards only).
 export function applyFlash(p, grade, t, bal = simplePlace) {
-  const oldDue = p.due;
+  const oldDue = p.due, prevLast = p.last;
   p.last = t;
   if (p.check) {
     const chk = p.check; p.check = null;
@@ -92,7 +101,7 @@ export function applyFlash(p, grade, t, bal = simplePlace) {
     else {
       const n = nextStep(p.interval, LADDER);
       if (n === null) { p.graduated = true; bal.move(oldDue, null); return; }
-      p.interval = n;
+      p.interval = Math.max(n, lateCredit(prevLast, t, LADDER));
     }
     p.due = bal.place(p.interval, t, 'flash');
   } else {
@@ -107,13 +116,14 @@ export function applyFlash(p, grade, t, bal = simplePlace) {
 
 // ease: 'h' hard, 'n' normal, 'e' easy.
 export function applyGrammar(p, correct, ease, t, bal = simplePlace) {
-  const oldDue = p.due;
+  const oldDue = p.due, prevLast = p.last;
   p.last = t; p.isNew = false;
   if (correct) {
     if (p.graduated) p.interval = MAINT;
     else if (ease === 'n') { const n = nextStep(p.interval, GLADDER); if (n === null) { p.graduated = true; p.interval = MAINT; } else p.interval = n; }
     else if (ease === 'h') p.interval = Math.max(p.interval + 1, Math.round(p.interval * 1.3));
     else { const a = nextStep(p.interval, GLADDER), b = a === null ? null : nextStep(a, GLADDER); if (b === null) { p.graduated = true; p.interval = MAINT; } else p.interval = b; }
+    if (!p.graduated) p.interval = Math.max(p.interval, lateCredit(prevLast, t, GLADDER));
   } else {
     p.lapses++; p.graduated = false;
     p.interval = p.interval < 14 ? 1 : Math.max(1, Math.round(p.interval * 0.2));

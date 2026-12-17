@@ -1,6 +1,6 @@
 // App shell: navigation, rendering, actions, boot.
 
-import { esc, now, setOffsetDays, getOffsetDays, shuffle } from './util.js';
+import { esc, now, setOffsetDays, getOffsetDays, shuffle, keyToTime } from './util.js';
 import * as db from './db.js';
 import { setPacks, G, gLabel, wordLocation, refFromKey } from './content.js';
 import * as store from './store.js';
@@ -10,8 +10,8 @@ import { resetGlosses, getGloss } from './gloss.js';
 import { SECTIONS, currentScreen, gramScreen } from './views.js';
 import { applyFont, setFont, loadAllFontCss } from './fonts.js';
 
-const VERSION = '0.1.4';
-const ui = { section: 'home', stack: [], sheet: null, confirmDay: null, month: null, selDay: null, gloss: null, flip: null, ghMsg: '', backupMsg: '', version: VERSION, wordView: 'all', reveal: new Set() };
+const VERSION = '0.1.5';
+const ui = { section: 'home', stack: [], sheet: null, confirmDay: null, dayEdit: null, month: null, selDay: null, gloss: null, flip: null, ghMsg: '', backupMsg: '', version: VERSION, wordView: 'all', reveal: new Set() };
 const app = document.getElementById('app');
 const isWide = () => window.innerWidth >= 820;
 
@@ -108,17 +108,23 @@ function setupPad() {
 
 function afterSession() { sync.sync({ onContent: reloadContent, quiet: true }); }
 
+const pickedDate = () => { const el = document.getElementById('start-date'); return el && /^\d{4}-\d{2}-\d{2}$/.test(el.value) ? keyToTime(el.value) : null; };
+
 const actions = {
-  sec: v => { ui.section = v; ui.stack = []; ui.confirmDay = null; return 'top'; },
-  push: v => { if (v === 'fonts:') loadAllFontCss(); ui.stack.push(v); ui.confirmDay = null; ui.reveal.clear(); return 'top'; },
-  back: () => { ui.stack.pop(); ui.confirmDay = null; ui.reveal.clear(); return 'top'; },
+  sec: v => { ui.section = v; ui.stack = []; ui.confirmDay = null; ui.dayEdit = null; return 'top'; },
+  push: v => { if (v === 'fonts:') loadAllFontCss(); ui.stack.push(v); ui.confirmDay = null; ui.dayEdit = null; ui.reveal.clear(); return 'top'; },
+  back: () => { ui.stack.pop(); ui.confirmDay = null; ui.dayEdit = null; ui.reveal.clear(); return 'top'; },
   wordView: v => { ui.wordView = v; ui.reveal.clear(); db.local('jr-wordview', v); },
   reveal: v => { if (ui.reveal.has(v)) ui.reveal.delete(v); else ui.reveal.add(v); },
   month: v => { const m = new Date(ui.month); ui.month = new Date(m.getFullYear(), m.getMonth() + Number(v), 1).getTime(); ui.selDay = null; },
   selDay: v => { ui.selDay = ui.selDay === Number(v) ? null : Number(v); },
   askDay: v => { ui.confirmDay = v; },
-  cancelDay: () => { ui.confirmDay = null; },
-  startDay: v => { store.startDay(v); ui.confirmDay = null; },
+  cancelDay: () => { ui.confirmDay = null; ui.dayEdit = null; },
+  startDay: v => { const d = pickedDate(); store.startDay(v, d); ui.confirmDay = null; },
+  editDay: v => { const [mode, id] = [v.slice(0, v.indexOf('|')), v.slice(v.indexOf('|') + 1)]; ui.dayEdit = { mode, id }; },
+  saveStartDate: v => { const d = pickedDate(); if (d) store.setStartDate(v, d); ui.dayEdit = null; },
+  restartDay: v => { store.restartDay(v); ui.dayEdit = null; },
+  keepAsIs: v => { store.keepAsIs(v); },
   startSession: () => { padData = null; session.start(); return 'session'; },
   closeSession: () => { session.close(); afterSession(); },
   flip: () => { session.S.card.step = 'back'; return 'keep'; },

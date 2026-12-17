@@ -2,7 +2,7 @@
 // "progress" is synced to the private repo; "local" stays on this device.
 
 import * as db from './db.js';
-import { now, startOfDay, dayFrom, dayKey, keyToTime, rid, shuffle } from './util.js';
+import { now, startOfDay, dayFrom, dayKey, keyToTime, rid, shuffle, daysBetween } from './util.js';
 import { DAYS, G, Q, KIND, cardsIn, refFromKey, COURSES } from './content.js';
 import { freshCard, packCard, unpackCard, makeBalancer, urgency, applyFlash, applyGrammar, projectLoad } from './schedule.js';
 
@@ -20,7 +20,7 @@ export function deviceId() {
 }
 
 const emptyProgress = () => ({
-  version: 2, cards: {}, started: {}, notes: {}, log: {}, wordbook: {}, wrongNote: {},
+  version: 2, cards: {}, started: {}, startedEdit: {}, notes: {}, log: {}, wordbook: {}, wrongNote: {},
   settings: { cap: DEFAULT_CAP, packs: {}, updated: 0 }, updated: 0,
 });
 
@@ -60,7 +60,7 @@ export function replaceState(next) { state = normalize(serialize(next)); }
 
 // ── Days and cards ─────────────────────────────
 
-export function startDay(dayId) {
+export function startDay(dayId, date) {
   if (state.started[dayId]) return;
   const t = now(), tomorrow = dayFrom(1, t);
   state.started[dayId] = t;
@@ -79,7 +79,71 @@ export function startDay(dayId) {
     p.graduated = false;
     p.due = tomorrow;
   }
+  if (date && startOfDay(date) < startOfDay(t)) setStartDate(dayId, date);
+  else save();
+}
+
+// Change when a Day was studied. Cards not reviewed since the old start date are rescheduled
+// as if first learned on the new date; cards already reviewed keep their real history.
+export function setStartDate(dayId, date) {
+  const t = now(), today = startOfDay(t), day = Math.min(startOfDay(date), today);
+  const oldStart = state.started[dayId] || t;
+  state.started[dayId] = day;
+  state.startedEdit[dayId] = t;
+  for (const r of cardsIn(DAYS[dayId].day)) {
+    const p = state.cards[r.key];
+    if (!p || p.check || p.suspended) continue;
+    const untouched = p.isNew || ((!p.last || p.last <= oldStart) && p.interval <= 1 && !p.graduated && !p.lapses);
+    if (!untouched) continue;
+    if (r.kind === 'g') Object.assign(p, { isNew: false, interval: 1, due: dayFrom(1, day), last: null });
+    else if (day < today) Object.assign(p, { isNew: false, interval: 1, due: dayFrom(1, day), last: day });
+    else Object.assign(p, { isNew: true, interval: 0, due: today, last: null });
+    p.edited = t;
+  }
   save();
+}
+
+// Start a Day over: every card in it goes back to new (grammar: first review tomorrow).
+// Notes and the grammar wrong-answer note are kept.
+export function restartDay(dayId) {
+  const t = now(), keys = new Set();
+  state.started[dayId] = t;
+  state.startedEdit[dayId] = t;
+  for (const r of cardsIn(DAYS[dayId].day)) {
+    const c = freshCard(t);
+    if (r.kind === 'g') { c.isNew = false; c.interval = 1; c.due = dayFrom(1, t); }
+    c.edited = t;
+    state.cards[r.key] = c;
+    keys.add(r.key);
+  }
+  if (local.pending) { local.pending.items = local.pending.items.filter(it => !keys.has(it.key)); saveLocal(); }
+  save();
+}
+
+// Started Days whose reviews have mostly been left for a week or more (offer to start them over).
+export const STALE_DAYS = 7;
+export function staleDays() {
+  const t = now(), today = startOfDay(t), out = [];
+  const kept = local.keepAsIs && local.keepAsIs.day === dayKey(t) ? local.keepAsIs.ids : [];
+  for (const c of COURSES) for (const d of c.days) {
+    if (!state.started[d.id] || kept.includes(d.id)) continue;
+    let active = 0, late = 0, maxLate = 0;
+    const refs = cardsIn(d);
+    for (const r of refs) {
+      const p = state.cards[r.key];
+      if (!p || p.suspended || (p.graduated && r.kind !== 'g')) continue;
+      active++;
+      const l = daysBetween(p.due, today);
+      if (!p.isNew && l >= STALE_DAYS) { late++; maxLate = Math.max(maxLate, l); }
+    }
+    if (late && late * 2 >= active) out.push({ id: d.id, late, maxLate, total: refs.length });
+  }
+  return out;
+}
+export function keepAsIs(dayId) {
+  const k = dayKey(now()), ids = local.keepAsIs && local.keepAsIs.day === k ? local.keepAsIs.ids : [];
+  local.keepAsIs = { day: k, ids: [...ids, dayId] };
+  saveLocal();
 }
 
 export function activeCards() {
@@ -323,11 +387,14 @@ export function merge(a, b) {
   const keys = new Set([...Object.keys(A.cards), ...Object.keys(B.cards)]);
   for (const k of keys) {
     const x = A.cards[k], y = B.cards[k];
-    out.cards[k] = !x ? y : !y ? x : ((y.last || 0) > (x.last || 0) ? y : x);
+    const stamp = c => Math.max(c.last || 0, c.edited || 0);
+    out.cards[k] = !x ? y : !y ? x : (stamp(y) > stamp(x) ? y : x);
   }
   for (const k of new Set([...Object.keys(A.started), ...Object.keys(B.started)])) {
-    const x = A.started[k], y = B.started[k];
-    out.started[k] = x && y ? Math.min(x, y) : (x || y);
+    const x = A.started[k], y = B.started[k], ex = A.startedEdit[k] || 0, ey = B.startedEdit[k] || 0;
+    // A start date changed by hand (or a restart) wins over the older one; otherwise keep the earliest.
+    if (ex || ey) { out.started[k] = ey > ex ? y : x; out.startedEdit[k] = Math.max(ex, ey); }
+    else out.started[k] = x && y ? Math.min(x, y) : (x || y);
   }
   for (const k of new Set([...Object.keys(A.notes), ...Object.keys(B.notes)])) {
     const x = A.notes[k], y = B.notes[k];

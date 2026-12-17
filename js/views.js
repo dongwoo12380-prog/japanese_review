@@ -1,6 +1,6 @@
 // Screens outside the review session.
 
-import { esc, pill, now, startOfDay, fmtDate, fmtDateTime, daysUntil, dayFrom, getOffsetDays } from './util.js';
+import { esc, pill, now, startOfDay, fmtDate, fmtDateTime, daysUntil, dayFrom, getOffsetDays, dayKey } from './util.js';
 import { COURSES, DAYS, G, KIND, PACKS, QTYPE, gLabel, dayLabel, refFromKey, itemTitle, locate, cardsIn, isVisible } from './content.js';
 import * as store from './store.js';
 import * as sync from './sync.js';
@@ -18,6 +18,13 @@ export function homeScreen(ui) {
       <div class="tile"><span class="dot" style="background:var(--warn)"></span><span class="n">${s.f}</span><span class="l">단어·한자 복습</span></div>
       <div class="tile"><span class="dot" style="background:var(--purple)"></span><span class="n">${s.g}</span><span class="l">문법 복습</span></div>
     </div>`;
+  for (const x of store.staleDays()) {
+    const e = DAYS[x.id]; if (!e) continue;
+    h += `<div class="group"><div class="row confirm stack"><div class="grow">
+        <b>${esc(e.course.title)} · ${esc(dayLabel(e.day))} 복습이 ${x.maxLate}일 밀렸어요</b>
+        <p class="muted">카드 ${x.late}장이 일주일 넘게 밀려 있어요. [다시 학습]을 누르면 이 Day의 카드 ${x.total}장이 새 카드로 돌아가 처음부터 시작해요. 메모는 남아요.</p>
+      </div><div class="confirm-btns"><button class="btn small" data-a="restartDay" data-v="${esc(x.id)}">다시 학습</button><button class="btn small ghost" data-a="keepAsIs" data-v="${esc(x.id)}">그대로 복습</button></div></div></div>`;
+  }
   if (s.w) h += `<p class="muted">문법 ${s.w}개는 하루 상한(${store.cap()}문항) 때문에 내일로 넘어가요.</p>`;
   if (s.overdue) h += `<p class="muted">밀린 카드 ${s.overdue}장이 있어요. 오래 밀린 것보다 간격이 짧은 카드가 먼저 나와요.</p>`;
   s.rep = s.rep || 0;
@@ -102,11 +109,30 @@ export function dayScreen(dayId, ui) {
   const st = store.state.started[d.id];
   const gram = c.kind === 'grammar';
   let start;
-  if (st) start = `<div class="row"><span class="grow good-text">✓ ${fmtDate(st)}에 시작했어요</span></div>`;
-  else if (ui.confirmDay === d.id) {
+  const n = (d.words || []).length * 2 + (d.kanji || []).length * 2 + (d.grammar || []).length;
+  const today = dayKey(now());
+  const dateInput = v => `<label class="date-pick">학습한 날짜 <input type="date" id="start-date" value="${v}" max="${today}"></label>`;
+  const edit = ui.dayEdit && ui.dayEdit.id === d.id ? ui.dayEdit.mode : null;
+  if (st && edit === 'date') {
+    start = `<div class="row confirm stack"><div class="grow">
+        <b>시작한 날짜 바꾸기</b>
+        ${dateInput(dayKey(st))}
+        <p class="muted">아직 복습하지 않은 카드는 이 날짜에 처음 배운 것으로 보고 복습 일정을 다시 잡아요. 이미 복습한 카드는 실제 기록대로 둬요.</p>
+      </div><div class="confirm-btns"><button class="btn small" data-a="saveStartDate" data-v="${esc(d.id)}">저장</button><button class="btn small ghost" data-a="cancelDay">취소</button></div></div>`;
+  } else if (st && edit === 'restart') {
+    start = `<div class="row confirm stack"><div class="grow">
+        <b>${esc(dayLabel(d))} · 처음부터 다시 학습할까요?</b>
+        <p class="muted">이 Day의 카드 ${n}장이 지금까지의 복습 기록 없이 새 카드로 돌아가요. ${gram ? '내일부터 문법 복습이 다시 시작돼요.' : '오늘 복습에 새 카드로 들어가요.'} 메모와 오답 노트는 남아요.</p>
+      </div><div class="confirm-btns"><button class="btn small" data-a="restartDay" data-v="${esc(d.id)}">다시 학습</button><button class="btn small ghost" data-a="cancelDay">취소</button></div></div>`;
+  } else if (st) {
+    start = `<div class="row"><span class="grow good-text">✓ ${fmtDate(st)}에 시작했어요</span></div>
+      <div class="row day-tools"><button class="btn small ghost" data-a="editDay" data-v="date|${esc(d.id)}">날짜 바꾸기</button><button class="btn small ghost" data-a="editDay" data-v="restart|${esc(d.id)}">처음부터 다시 학습</button></div>`;
+  } else if (ui.confirmDay === d.id) {
     const est = store.loadEstimate(d.id);
-    start = `<div class="row confirm"><div class="grow">
+    start = `<div class="row confirm stack"><div class="grow">
         <b>${esc(dayLabel(d))} 학습을 시작할까요?</b>
+        ${dateInput(today)}
+        <p class="muted">이미 공부한 Day라면 그날 날짜를 고르세요. 그 날짜를 기준으로 복습 일정이 잡혀요.</p>
         <p class="muted">시작하면 앞으로 30일 동안 하루 복습이 평균 약 ${est.after.avg}장(가장 많은 날 ${est.after.max}장)이 돼요. 지금은 평균 약 ${est.before.avg}장이에요.</p>
         ${est.backlog ? `<p class="warn-text">밀린 복습이 ${est.backlog}장 있어요. 먼저 복습하고 시작해도 돼요.</p>` : ''}
       </div><div class="confirm-btns"><button class="btn small" data-a="startDay" data-v="${esc(d.id)}">시작</button><button class="btn small ghost" data-a="cancelDay">취소</button></div></div>`;
