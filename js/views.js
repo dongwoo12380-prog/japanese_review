@@ -189,9 +189,10 @@ export function weakScreen() {
     .sort((a, b) => b.total - a.total).slice(0, 100);
   const gram = entries.filter(x => x.r.kind === 'g' && x.p.lapses > 0).sort((a, b) => b.p.lapses - a.p.lapses);
   const susp = entries.filter(x => x.p.suspended).length;
-  const wrongN = store.wrongList().length;
+  const wrongN = store.wrongList().length, cardN = store.wrongCardList().length;
   return `
     <div class="group">
+      <button class="row" data-a="push" data-v="wrongcards:"><span class="grow"><span class="t">틀린 카드</span><br><span class="s">복습에서 △·✕로 답한 단어·한자를 카드로 다시 봐요. 복습 일정과는 따로예요.</span></span><span class="s">${cardN}장</span><span class="chev">›</span></button>
       <button class="row" data-a="push" data-v="wrongnote:"><span class="grow"><span class="t">문법 오답노트</span><br><span class="s">틀린 문법 문제를 언제든 다시 풀어요. 복습 일정과는 따로예요.</span></span><span class="s">${wrongN}문제</span><span class="chev">›</span></button>
       <button class="row" data-a="push" data-v="susp:"><span class="grow">보류함</span><span class="s">${susp}장</span><span class="chev">›</span></button>
     </div>
@@ -203,6 +204,13 @@ export function suspScreen() {
   const list = Object.entries(store.state.cards).filter(([, p]) => p.suspended).map(([k]) => refFromKey(k)).filter(r => KIND[r.kind]);
   return `<div class="group">${list.length ? list.map(r => `<div class="row"><span class="grow"><span class="t">${esc(itemTitle(r))}</span><br><span class="s">${esc(KIND[r.kind].label)}</span></span><button class="btn small ghost" data-a="unsusp" data-v="${esc(r.key)}">다시 꺼내기</button></div>`).join('') : '<div class="empty">보류함이 비어 있어요.</div>'}</div>
     <p class="muted">6번 틀린 카드는 여기로 옮겨져 복습에 나오지 않아요. 다시 꺼내면 새 카드처럼 처음부터 시작해요.</p>`;
+}
+
+export function wrongCardsScreen() {
+  const list = store.wrongCardList();
+  let h = '<p class="muted">오늘의 복습에서 △·✕로 답한 카드가 모여요. 복습에서는 같은 날 다시 나오지 않으니 여기서 넘겨 보세요. 여기서 보는 건 기록에 남지 않고, 복습에서 맞히면 자동으로 빠져요.</p>';
+  h += `<button class="btn" data-a="cardPracticeAll" ${list.length ? '' : 'disabled'}>카드로 넘겨보기 (${list.length}장)</button>`;
+  return h + `<div class="group">${list.length ? list.map(x => `<div class="row"><span class="grow"><span class="t">${esc(itemTitle(x.r))}</span><br><span class="s">${esc(KIND[x.r.kind].label)} · ${x.n}번 틀림 · 마지막 ${fmtDate(x.last)}</span></span><button class="icon-btn" data-a="clearWrongCard" data-v="${esc(x.key)}" aria-label="목록에서 빼기">✕</button></div>`).join('') : '<div class="empty">틀린 카드가 없어요.</div>'}</div>`;
 }
 
 export function wrongNoteScreen() {
@@ -317,6 +325,7 @@ export function currentScreen(ui) {
   if (type === 'day') { const e = DAYS[id]; return { title: e ? `${e.course.title} · ${dayLabel(e.day)}` : 'Day', body: dayScreen(id, ui) }; }
   if (type === 'review') return { title: '복습', body: reviewScreen() };
   if (type === 'susp') return { title: '보류함', body: suspScreen() };
+  if (type === 'wrongcards') return { title: '틀린 카드', body: wrongCardsScreen() };
   if (type === 'wrongnote') return { title: '문법 오답노트', body: wrongNoteScreen() };
   if (type === 'fonts') return { title: '일본어 글꼴', body: fontsScreen() };
   return { title: G[id] ? '문법 - ' + gLabel(G[id]) : '문법', body: gramScreen(id) };

@@ -20,7 +20,7 @@ export function deviceId() {
 }
 
 const emptyProgress = () => ({
-  version: 2, cards: {}, started: {}, startedEdit: {}, notes: {}, log: {}, wordbook: {}, wrongNote: {},
+  version: 2, cards: {}, started: {}, startedEdit: {}, notes: {}, log: {}, wordbook: {}, wrongNote: {}, wrongCards: {},
   settings: { cap: DEFAULT_CAP, packs: {}, updated: 0 }, updated: 0,
 });
 
@@ -181,7 +181,7 @@ export function summary() {
   }
   const rem = Math.max(0, cap() - grammarDoneToday());
   s.g = Math.min(gd, rem); s.w = gd - s.g;
-  const pend = local.pending && local.pending.day === dayKey(t) ? local.pending.items : [];
+  const pend = pendingItems();
   s.rep = pend.filter(it => state.cards[it.key] && !state.cards[it.key].suspended).length;
   s.total = s.n + s.f + s.g;
   return s;
@@ -225,7 +225,8 @@ let uidSeq = 0;
 export const nextUid = () => ++uidSeq;
 
 const keysOf = dayId => new Set(cardsIn(DAYS[dayId].day).map(r => r.key));
-const pendingItems = () => (local.pending && local.pending.day === dayKey(now()) ? local.pending.items : []);
+// Same-day repeats are gone (wrong cards go to the wrong-card list instead); old leftovers are ignored.
+const pendingItems = () => [];
 
 // dayId: only that Day's cards ("Day별 복습"); omitted: everything due ("한 번에 복습").
 export function buildSession(dayId) {
@@ -414,6 +415,23 @@ export const wrongList = () => Object.entries(state.wrongNote)
   .map(([qid, e]) => ({ qid, ...e, q: Q[qid] }))
   .sort((a, b) => b.last - a.last);
 
+// ── Word/kanji cards answered △ or ✕ in review, to flip through apart from the schedule ──────
+
+export function recordWrongCard(key) {
+  const e = state.wrongCards[key] || { n: 0, last: 0, cleared: 0 };
+  state.wrongCards[key] = { ...e, n: e.n + 1, last: now(), cleared: 0 };
+  save();
+}
+export function clearWrongCard(key) {
+  const e = state.wrongCards[key]; if (!e || e.cleared) return;
+  state.wrongCards[key] = { ...e, cleared: now() };
+  save();
+}
+export const wrongCardList = () => Object.entries(state.wrongCards)
+  .filter(([key, e]) => !e.cleared && state.cards[key])
+  .map(([key, e]) => ({ key, ...e, r: refFromKey(key) }))
+  .sort((a, b) => b.last - a.last);
+
 export function unsuspend(key) {
   const p = state.cards[key];
   Object.assign(p, { suspended: false, lapses: 0, relearning: false, isNew: true, interval: 0, due: startOfDay(now()), check: null, last: now() });
@@ -459,6 +477,11 @@ export function merge(a, b) {
     const x = A.wrongNote[k], y = B.wrongNote[k];
     const stamp = e => e ? Math.max(e.last || 0, e.cleared || 0) : -1;
     out.wrongNote[k] = stamp(y) > stamp(x) ? y : x;
+  }
+  for (const k of new Set([...Object.keys(A.wrongCards), ...Object.keys(B.wrongCards)])) {
+    const x = A.wrongCards[k], y = B.wrongCards[k];
+    const stamp = e => e ? Math.max(e.last || 0, e.cleared || 0) : -1;
+    out.wrongCards[k] = stamp(y) > stamp(x) ? y : x;
   }
   out.settings = (B.settings.updated || 0) > (A.settings.updated || 0) ? B.settings : A.settings;
   out.updated = Math.max(A.updated || 0, B.updated || 0);

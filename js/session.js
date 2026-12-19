@@ -17,7 +17,7 @@ function newCardState(item) {
 export function start(dayId) {
   const queue = store.buildSession(dayId);
   // A Day-only session counts just its own cards; the all-in-one session continues today's count.
-  S = { queue, idx: 0, correct: 0, wrong: 0, susp: [], reps: {}, info: '', bal: store.balancer(), dayId: dayId || null,
+  S = { queue, idx: 0, correct: 0, wrong: 0, susp: [], reps: {}, info: '', bal: store.balancer(), dayId: dayId || null, toList: 0,
     done0: dayId ? 0 : store.doneToday(), first0: dayId ? 0 : store.doneFirstToday() };
   if (queue.length) S.card = newCardState(queue[0]);
   savePending();
@@ -28,6 +28,19 @@ export function startPractice(qids) {
   const queue = qids.filter(id => Q[id]).map(qid => ({ uid: store.nextUid(), kind: 'g', id: Q[qid].grammarId, key: 'g:' + Q[qid].grammarId, rep: false, qid, practice: true }));
   S = { queue, idx: 0, correct: 0, wrong: 0, susp: [], reps: {}, info: '', practice: true, removed: 0 };
   if (queue.length) S.card = newCardState(queue[0]);
+}
+
+// 틀린 카드 넘겨보기: word/kanji cards from the wrong-card list, no effect on the review schedule.
+export function startCardPractice(keys) {
+  const queue = keys.filter(k => store.state.cards[k]).map(key => { const r = refFromKey(key); return { uid: store.nextUid(), kind: r.kind, id: r.id, key, rep: false, qid: null, practice: true }; });
+  S = { queue, idx: 0, correct: 0, wrong: 0, susp: [], reps: {}, info: '', practice: true, cards: true, removed: 0 };
+  if (queue.length) S.card = newCardState(queue[0]);
+}
+export function finishCardPractice(remove) {
+  const item = S.queue[S.idx];
+  if (remove) { store.clearWrongCard(item.key); S.correct++; S.removed++; } else S.wrong++;
+  S.info = remove ? '틀린 카드 목록에서 뺐어요.' : '틀린 카드 목록에 그대로 두었어요.';
+  advance();
 }
 
 export function finishPractice(correct, remove) {
@@ -50,22 +63,6 @@ function advance() {
   if (S.idx < S.queue.length) S.card = newCardState(S.queue[S.idx]);
   savePending();
 }
-// A repeat goes to a random later spot (at least 10 cards ahead when possible), not to the end,
-// so repeats do not come back in the same order as the first pass.
-function requeue(item, qid) {
-  const n = S.reps[item.key] || 0;
-  if (n >= 3) return;
-  S.reps[item.key] = n + 1;
-  const rep = { uid: store.nextUid(), kind: item.kind, id: item.id, key: item.key, rep: true, qid };
-  const len = S.queue.length, lo = Math.min(len, S.idx + 11), gap = store.sibGap(len);
-  const near = pos => S.queue.slice(Math.max(0, pos - gap), pos + gap).some(x => store.sibKey(x) === store.sibKey(rep));
-  let pos = len;
-  for (let tries = 0; tries < 12; tries++) {
-    const p = lo + Math.floor(Math.random() * (len - lo + 1));
-    if (!near(p)) { pos = p; break; }
-  }
-  S.queue.splice(pos, 0, rep);
-}
 function nextInfo(p) {
   if (p.suspended) return '6번 틀려서 보류함으로 옮겼어요';
   if (p.graduated && p.interval !== MAINT) return '졸업! 더 이상 복습에 나오지 않아요';
@@ -82,8 +79,9 @@ export function finishFlash(grade, parts) {
   if (!item.rep) { res = store.gradeFlash(item.key, grade, S.bal); grade === 'w' || grade === 'p' ? S.wrong++ : S.correct++; }
   else store.save();
   if (res.nowSuspended) S.susp.push(item.key);
-  // Only cards answered △ or ✕ come back later in the same sitting; a card answered ○ is done for today.
-  else if (!p.suspended && (grade === 'w' || grade === 'p')) requeue(item, null);
+  // Each card appears once a day. Cards answered △ or ✕ go to the wrong-card list (약점 탭);
+  // answering ○ later in review takes a card off that list.
+  if (!item.rep) { if (grade === 'w' || grade === 'p') { store.recordWrongCard(item.key); S.toList++; } else store.clearWrongCard(item.key); }
   S.info = item.rep ? '다시 보기는 연습이라 일정이 바뀌지 않아요' : `${itemTitle(item).split(' · ')[0]} → ${nextInfo(p)}`;
   advance();
 }
@@ -94,7 +92,6 @@ export function finishGrammar(correct, ease) {
   if (!item.rep) { store.gradeGrammar(item.key, correct, ease, item.qid, S.bal); correct ? S.correct++ : S.wrong++; }
   else { p.lastQ = item.qid; store.save(); }
   if (!correct) store.recordWrong(item.qid);
-  if (!correct) requeue(item, store.pickQuestion(item.id, p.interval, item.qid) || item.qid);
   S.info = item.rep ? '다시 풀기는 연습이라 일정이 바뀌지 않아요' : `문법 ${gLabel(G[item.id])} → ${nextInfo(p)}`;
   advance();
 }
@@ -143,7 +140,8 @@ function flashBack(item) {
 function flashView(item, wide) {
   const k = S.card, p = store.state.cards[item.key];
   const badges = [pill(KIND[item.kind].label, 'indigo')];
-  if (p.isNew && !item.rep) badges.push(pill('새 카드', 'blue'));
+  if (item.practice) badges.push(pill('틀린 카드', 'orange'));
+  else if (p.isNew && !item.rep) badges.push(pill('새 카드', 'blue'));
   if (p.check && !item.rep) badges.push(pill('다른 Day에서 다시 나온 단어', 'purple'));
   if (item.rep) badges.push(pill('다시 보기', 'orange'));
   let h = `<div class="badges">${badges.join('')}</div>`;
@@ -151,6 +149,7 @@ function flashView(item, wide) {
   h += `<div class="card">${flashFront(item, k)}${k.step === 'front' ? '' : flashBack(item)}</div>`;
   if (wide && k.step !== 'follow') h += `<div class="pad-wrap"><canvas class="pad" id="pad" aria-label="필기 칸"></canvas><button class="link" data-a="clearPad">지우기</button></div>`;
   if (k.step === 'front') h += `<button class="btn" data-a="flip">정답 보기</button>`;
+  else if (item.practice) h += `<div class="two"><button class="btn ghost" data-a="cardPracticeDone" data-v="keep">아직 · 그대로 두기</button><button class="btn" data-a="cardPracticeDone" data-v="remove">외웠어요 · 목록에서 빼기</button></div>`;
   else if (k.step === 'back') {
     h += `<div class="grades"><button class="grade c" data-a="grade" data-v="c"><b>○</b>맞음</button><button class="grade p" data-a="grade" data-v="p"><b>△</b>일부 틀림</button><button class="grade w" data-a="grade" data-v="w"><b>✕</b>모름</button></div>`;
     if (p.isNew && !item.rep) h += `<button class="btn ghost" data-a="grade" data-v="k">이미 앎 · 첫 복습을 7일 뒤로</button>`;
@@ -235,9 +234,10 @@ export function view(wide) {
   const item = S.queue[S.idx], total = S.queue.length;
   let body;
   if (!item) {
-    const doneTitle = S.practice ? (total ? '오답노트 다시 풀기 끝!' : '다시 풀 문제가 없어요') : (total ? '오늘 복습 끝!' : '지금 복습할 카드가 없어요');
+    const doneTitle = S.cards ? (total ? '틀린 카드 보기 끝!' : '볼 카드가 없어요') : S.practice ? (total ? '오답노트 다시 풀기 끝!' : '다시 풀 문제가 없어요') : (total ? '오늘 복습 끝!' : '지금 복습할 카드가 없어요');
     body = `<div class="done"><div class="done-mark">✓</div><h2>${doneTitle}</h2></div>
-      ${S.practice && S.removed ? `<div class="info">오답노트에서 ${S.removed}문제를 뺐어요. 복습 일정은 그대로예요.</div>` : ''}
+      ${S.practice && S.removed ? `<div class="info">${S.cards ? `틀린 카드 목록에서 ${S.removed}장을` : `오답노트에서 ${S.removed}문제를`} 뺐어요. 복습 일정은 그대로예요.</div>` : ''}
+      ${S.toList ? `<div class="info">△·✕로 답한 ${S.toList}장은 [약점 → 틀린 카드]에 모아 뒀어요. 언제든 카드로 다시 볼 수 있어요.</div>` : ''}
       ${total ? `<div class="result"><div class="tile center"><span class="n good-text">${S.correct}</span><span class="l">맞힘</span></div><div class="tile center"><span class="n bad-text">${S.wrong}</span><span class="l">틀림</span></div></div>` : ''}
       ${S.info ? `<div class="info">${esc(S.info)}</div>` : ''}
       ${S.susp.length ? `<div class="expl"><b>보류함으로 옮긴 악성 단어</b><span class="muted">6번 틀린 카드는 잠시 빼 두었어요.</span>${S.susp.map(key => `<div>· ${esc(itemTitle(refFromKey(key)))}</div>`).join('')}</div>` : ''}

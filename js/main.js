@@ -10,7 +10,7 @@ import { resetGlosses, getGloss } from './gloss.js';
 import { SECTIONS, currentScreen, gramScreen } from './views.js';
 import { applyFont, setFont, loadAllFontCss } from './fonts.js';
 
-const VERSION = '0.1.7';
+const VERSION = '0.1.8';
 const ui = { section: 'home', stack: [], sheet: null, confirmDay: null, dayEdit: null, month: null, selDay: null, gloss: null, flip: null, ghMsg: '', backupMsg: '', version: VERSION, wordView: 'all', reveal: new Set() };
 const app = document.getElementById('app');
 const isWide = () => window.innerWidth >= 820;
@@ -154,6 +154,9 @@ const actions = {
   toggleExpl: () => { session.S.card.showExpl = !session.S.card.showExpl; return 'keep'; },
   ease: v => { session.finishGrammar(true, v); return 'session'; },
   gWrong: () => { session.finishGrammar(false, 'n'); return 'session'; },
+  cardPracticeAll: () => { padData = null; session.startCardPractice(shuffle(store.wrongCardList().map(x => x.key))); return 'session'; },
+  cardPracticeDone: v => { session.finishCardPractice(v === 'remove'); return 'session'; },
+  clearWrongCard: v => { store.clearWrongCard(v); },
   practiceAll: () => { padData = null; session.startPractice(shuffle(store.wrongList().map(x => x.qid))); return 'session'; },
   practice: v => { padData = null; session.startPractice([v]); return 'session'; },
   practiceDone: v => { session.finishPractice(v !== 'wrong', v === 'remove'); return 'session'; },
