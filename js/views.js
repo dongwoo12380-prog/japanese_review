@@ -297,7 +297,7 @@ function reviewScreen() {
   if (days.length) {
     h += `<div class="group-title">Day별 복습</div><div class="group">` + days.map(x => {
       const e = DAYS[x.id];
-      const what = [x.fresh ? `첫 학습 ${x.fresh}장` : '', x.round === 0 ? '마스터 확인' : x.round ? `${x.round}회차 복습` : ''].filter(Boolean).join(' · ');
+      const what = [x.fresh ? (x.fresh < x.n ? `첫 학습 ${x.fresh}장` : '첫 학습') : '', x.round === 0 ? '마스터 확인' : x.round ? `${x.round}회차 복습` : ''].filter(Boolean).join(' · ');
       return `<button class="row" data-a="startSession" data-v="${esc(x.id)}"><span class="grow"><span class="t">${esc(e.course.title)} · ${esc(dayLabel(e.day))}</span><br><span class="s">${esc(what || '복습')} · ${sub(x.n, x.rep)}</span></span><span class="chev">▶</span></button>`;
     }).join('') + '</div>';
     h += '<p class="muted">Day를 먼저 복습하면 그 카드는 끝난 것으로 빠지고, [한 번에 복습]에는 남은 카드만 나와요.</p>';
