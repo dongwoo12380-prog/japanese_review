@@ -13,9 +13,12 @@ function newCardState(item) {
   return { step: 'front', parts: [], hint: Math.floor(Math.random() * 100), order: q ? shuffle(q.choices.map((_, i) => i)) : null, picked: null, showExpl: false };
 }
 
-export function start() {
-  const queue = store.buildSession();
-  S = { queue, idx: 0, correct: 0, wrong: 0, susp: [], reps: {}, info: '', bal: store.balancer(), done0: store.doneToday() };
+// dayId: review only that Day; omitted: everything due today.
+export function start(dayId) {
+  const queue = store.buildSession(dayId);
+  // A Day-only session counts just its own cards; the all-in-one session continues today's count.
+  S = { queue, idx: 0, correct: 0, wrong: 0, susp: [], reps: {}, info: '', bal: store.balancer(), dayId: dayId || null,
+    done0: dayId ? 0 : store.doneToday(), first0: dayId ? 0 : store.doneFirstToday() };
   if (queue.length) S.card = newCardState(queue[0]);
   savePending();
 }
@@ -39,10 +42,10 @@ export function close() { S = null; }
 
 function savePending() {
   if (!S || S.practice) return;
-  store.setPending(S.queue.slice(S.idx).filter(x => x.rep));
+  store.setPending(S.queue.slice(S.idx).filter(x => x.rep), S.dayId);
 }
 function advance() {
-  if (!S.practice) store.markDone();
+  if (!S.practice) store.markDone(S.queue[S.idx].rep);
   S.idx++;
   if (S.idx < S.queue.length) S.card = newCardState(S.queue[S.idx]);
   savePending();
@@ -253,11 +256,16 @@ export function view(wide) {
     const isGram = item.kind === 'g' && Q[item.qid];
     body = (S.info ? `<div class="info">${esc(S.info)}</div>` : '') + (isGram ? grammarView(item) : flashView(item, wide));
   }
-  // Count today's cards across sittings: finished earlier today + this queue + repeats still to come.
+  // The number counts each card once (first time it is answered); repeats (다시 보기) are shown apart.
+  // The bar covers everything left, repeats included.
   const done0 = S.practice ? 0 : S.done0, all = done0 + total + (S.practice ? 0 : expectedRepeats());
   const pct = all ? Math.round(Math.min(done0 + S.idx, all) / all * 100) : 100;
+  const firstAll = (S.first0 || 0) + S.queue.filter(x => !x.rep).length;
+  const firstDone = (S.first0 || 0) + S.queue.slice(0, S.idx).filter(x => !x.rep).length;
+  const repsLeft = S.practice ? 0 : S.queue.slice(S.idx).filter(x => x.rep).length + expectedRepeats();
+  const count = !item ? '' : item.rep ? `다시 보기 · 남은 ${repsLeft}장` : `${firstDone + 1} / ${firstAll}${repsLeft ? ` <span class="muted small">· 다시 보기 ${repsLeft}</span>` : ''}`;
   return `<div class="overlay" role="dialog" aria-label="복습 세션">
-    <div class="session-bar"><button class="link" data-a="closeSession">닫기</button><span class="count">${item ? `${done0 + S.idx + 1} / ${all}` : ''}</span><span></span></div>
+    <div class="session-bar"><button class="link" data-a="closeSession">닫기</button><span class="count">${count}</span><span></span></div>
     <div class="progress"><i style="width:${pct}%"></i></div>
     <div class="scroll" id="session-scroll"><div class="inner">${body}</div></div></div>`;
 }

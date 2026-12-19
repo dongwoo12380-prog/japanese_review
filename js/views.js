@@ -30,7 +30,7 @@ export function homeScreen(ui) {
   s.rep = s.rep || 0;
   const any = s.total + s.rep;
   const label = s.total ? `복습 시작 (${s.total}장${s.rep ? ` + 다시 보기 ${s.rep}장` : ''})` : s.rep ? `다시 보기 이어 하기 (${s.rep}장)` : '오늘 복습 끝!';
-  h += `<button class="btn" data-a="startSession" ${any ? '' : 'disabled'}>${label}</button>`;
+  h += `<button class="btn" data-a="push" data-v="review:" ${any ? '' : 'disabled'}>${label}</button>`;
   if (any) h += '<p class="muted">중간에 닫아도 채점한 카드는 저장돼요. 나중에 다시 누르면 남은 카드부터 이어져요.</p>';
   if (!Object.keys(st.started).length) h += '<p class="info">코스에서 Day를 골라 [학습 시작]을 누르면 그날부터 복습이 시작돼요.</p>';
   if (store.local.syncError) h += `<p class="info warn-text">동기화: ${esc(store.local.syncError)}</p>`;
@@ -125,7 +125,7 @@ export function dayScreen(dayId, ui) {
         <p class="muted">이 Day의 카드 ${n}장이 지금까지의 복습 기록 없이 새 카드로 돌아가요. ${gram ? '내일부터 문법 복습이 다시 시작돼요.' : '오늘 복습에 새 카드로 들어가요.'} 메모와 오답 노트는 남아요.</p>
       </div><div class="confirm-btns"><button class="btn small" data-a="restartDay" data-v="${esc(d.id)}">다시 학습</button><button class="btn small ghost" data-a="cancelDay">취소</button></div></div>`;
   } else if (st) {
-    start = `<div class="row"><span class="grow good-text">✓ ${fmtDate(st)}에 시작했어요</span></div>
+    start = `<div class="row"><span class="grow good-text">✓ ${fmtDate(st)}에 시작했어요</span><button class="btn small ghost" data-a="prevDay" data-v="${esc(d.id)}">‹ 전날로</button></div>
       <div class="row day-tools"><button class="btn small ghost" data-a="editDay" data-v="date|${esc(d.id)}">날짜 바꾸기</button><button class="btn small ghost" data-a="editDay" data-v="restart|${esc(d.id)}">처음부터 다시 학습</button></div>`;
   } else if (ui.confirmDay === d.id) {
     const est = store.loadEstimate(d.id);
@@ -288,6 +288,23 @@ export function fontsScreen() {
     </button>`).join('');
 }
 
+// Review menu: everything at once, or one Day at a time.
+function reviewScreen() {
+  const s = store.summary(), rep = s.rep || 0, days = store.dueDays();
+  if (!s.total && !rep) return '<div class="done"><div class="done-mark">✓</div><h2>오늘 복습 끝!</h2></div>';
+  const sub = (n, r) => `${n}장${r ? ` + 다시 보기 ${r}장` : ''}`;
+  let h = `<div class="group"><button class="row" data-a="startSession" data-v=""><span class="grow"><span class="t">한 번에 복습</span><br><span class="s">${sub(s.total, rep)} · 모든 Day를 섞어서</span></span><span class="chev">▶</span></button></div>`;
+  if (days.length) {
+    h += `<div class="group-title">Day별 복습</div><div class="group">` + days.map(x => {
+      const e = DAYS[x.id];
+      const what = [x.fresh ? `첫 학습 ${x.fresh}장` : '', x.round === 0 ? '마스터 확인' : x.round ? `${x.round}회차 복습` : ''].filter(Boolean).join(' · ');
+      return `<button class="row" data-a="startSession" data-v="${esc(x.id)}"><span class="grow"><span class="t">${esc(e.course.title)} · ${esc(dayLabel(e.day))}</span><br><span class="s">${esc(what || '복습')} · ${sub(x.n, x.rep)}</span></span><span class="chev">▶</span></button>`;
+    }).join('') + '</div>';
+    h += '<p class="muted">Day를 먼저 복습하면 그 카드는 끝난 것으로 빠지고, [한 번에 복습]에는 남은 카드만 나와요.</p>';
+  }
+  return h;
+}
+
 export function currentScreen(ui) {
   const top = ui.stack[ui.stack.length - 1];
   if (!top) {
@@ -298,6 +315,7 @@ export function currentScreen(ui) {
   const i = top.indexOf(':'), type = top.slice(0, i), id = top.slice(i + 1);
   if (type === 'course') { const c = COURSES.find(x => x.id === id); return { title: c ? c.title : '코스', body: daysScreen(id) }; }
   if (type === 'day') { const e = DAYS[id]; return { title: e ? `${e.course.title} · ${dayLabel(e.day)}` : 'Day', body: dayScreen(id, ui) }; }
+  if (type === 'review') return { title: '복습', body: reviewScreen() };
   if (type === 'susp') return { title: '보류함', body: suspScreen() };
   if (type === 'wrongnote') return { title: '문법 오답노트', body: wrongNoteScreen() };
   if (type === 'fonts') return { title: '일본어 글꼴', body: fontsScreen() };

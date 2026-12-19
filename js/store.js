@@ -4,7 +4,7 @@
 import * as db from './db.js';
 import { now, startOfDay, dayFrom, dayKey, keyToTime, rid, shuffle, daysBetween } from './util.js';
 import { DAYS, G, Q, KIND, cardsIn, refFromKey, COURSES } from './content.js';
-import { freshCard, packCard, unpackCard, makeBalancer, urgency, applyFlash, applyGrammar, projectLoad } from './schedule.js';
+import { freshCard, packCard, unpackCard, makeBalancer, urgency, applyFlash, applyGrammar, projectLoad, LADDER, GLADDER } from './schedule.js';
 
 export const DEFAULT_CAP = 30;
 export let state = null;   // synced progress
@@ -83,21 +83,22 @@ export function startDay(dayId, date) {
   else save();
 }
 
-// Change when a Day was studied. Cards not reviewed since the old start date are rescheduled
-// as if first learned on the new date; cards already reviewed keep their real history.
+// Change when a Day was studied. Cards first studied on the old start day (or not studied yet)
+// move with it, so their reviews come as if learned on the new date; later reviews keep their real history.
 export function setStartDate(dayId, date) {
   const t = now(), today = startOfDay(t), day = Math.min(startOfDay(date), today);
-  const oldStart = state.started[dayId] || t;
+  const oldDay = startOfDay(state.started[dayId] || t), delta = daysBetween(oldDay, day);
   state.started[dayId] = day;
   state.startedEdit[dayId] = t;
   for (const r of cardsIn(DAYS[dayId].day)) {
     const p = state.cards[r.key];
     if (!p || p.check || p.suspended) continue;
-    const untouched = p.isNew || ((!p.last || p.last <= oldStart) && p.interval <= 1 && !p.graduated && !p.lapses);
-    if (!untouched) continue;
-    if (r.kind === 'g') Object.assign(p, { isNew: false, interval: 1, due: dayFrom(1, day), last: null });
-    else if (day < today) Object.assign(p, { isNew: false, interval: 1, due: dayFrom(1, day), last: day });
-    else Object.assign(p, { isNew: true, interval: 0, due: today, last: null });
+    if (p.isNew) {
+      if (day < today) Object.assign(p, { isNew: false, interval: 1, due: dayFrom(1, day), last: day });
+      else Object.assign(p, { due: today });
+    } else if (r.kind === 'g' && !p.last) Object.assign(p, { interval: 1, due: dayFrom(1, day) });
+    else if (p.last && startOfDay(p.last) === oldDay) Object.assign(p, { last: dayFrom(delta, p.last), due: dayFrom(delta, p.due) });
+    else continue;
     p.edited = t;
   }
   save();
@@ -223,9 +224,14 @@ function spreadSiblings(items) {
 let uidSeq = 0;
 export const nextUid = () => ++uidSeq;
 
-export function buildSession() {
-  const t = now(), flash = [], gram = [];
+const keysOf = dayId => new Set(cardsIn(DAYS[dayId].day).map(r => r.key));
+const pendingItems = () => (local.pending && local.pending.day === dayKey(now()) ? local.pending.items : []);
+
+// dayId: only that Day's cards ("Day별 복습"); omitted: everything due ("한 번에 복습").
+export function buildSession(dayId) {
+  const t = now(), flash = [], gram = [], only = dayId && DAYS[dayId] ? keysOf(dayId) : null;
   for (const [r, p] of activeCards()) {
+    if (only && !only.has(r.key)) continue;
     if (!isDue(r, p, t)) continue;
     (r.kind === 'g' ? gram : flash).push({ r, p });
   }
@@ -235,20 +241,55 @@ export function buildSession() {
     uid: nextUid(), ...r, rep: false, qid: r.kind === 'g' ? pickQuestion(r.id, p.interval, p.lastQ) : null,
   })).filter(x => x.kind !== 'g' || x.qid);
   // Repeats left over from an earlier sitting today come back at the end, in a new random order.
-  const pend = local.pending && local.pending.day === dayKey(t) ? local.pending.items : [];
+  const pend = pendingItems().filter(it => !only || only.has(it.key));
   for (const it of shuffle(pend.slice())) if (state.cards[it.key] && !state.cards[it.key].suspended) items.push({ ...it, uid: nextUid() });
   return spreadSiblings(items);
 }
 
+// Which review round a card is on: 1회차 = first review after learning, 2회차 = the next, …
+const roundOf = (p, gram) => (gram && p.graduated ? 0 : (gram ? GLADDER : LADDER).filter(x => x <= p.interval).length);
+
+// Started Days with something to review today, for the review menu.
+export function dueDays() {
+  const t = now(), out = [], pend = pendingItems();
+  for (const c of COURSES) for (const d of c.days) {
+    if (!state.started[d.id]) continue;
+    let n = 0, fresh = 0;
+    const rounds = new Map(), keys = new Set();
+    for (const r of cardsIn(d)) {
+      keys.add(r.key);
+      const p = state.cards[r.key];
+      if (!p || !isDue(r, p, t)) continue;
+      n++;
+      if (p.isNew) { fresh++; continue; }
+      if (p.relearning || p.check) continue;
+      const k = roundOf(p, r.kind === 'g');
+      rounds.set(k, (rounds.get(k) || 0) + 1);
+    }
+    const rep = pend.filter(it => keys.has(it.key) && state.cards[it.key] && !state.cards[it.key].suspended).length;
+    if (!n && !rep) continue;
+    const round = [...rounds.entries()].sort((a, b) => b[1] - a[1])[0];
+    out.push({ id: d.id, n, fresh, rep, round: round ? round[0] : null });
+  }
+  return out;
+}
+
 // Cards finished today across sittings, so the progress bar does not restart at 0 after closing.
-export const doneToday = () => (local.done && local.done.day === dayKey(now()) ? local.done.n : 0);
-export function markDone() {
-  local.done = { day: dayKey(now()), n: doneToday() + 1 };
+// n: every card answered; first: cards answered for the first time today (repeats not counted).
+const todayDone = () => (local.done && local.done.day === dayKey(now()) ? local.done : { n: 0, first: 0 });
+export const doneToday = () => todayDone().n;
+export const doneFirstToday = () => todayDone().first || 0;
+export function markDone(rep) {
+  const d = todayDone();
+  local.done = { day: dayKey(now()), n: d.n + 1, first: (d.first || 0) + (rep ? 0 : 1) };
   saveLocal();
 }
 
-export function setPending(items) {
-  local.pending = { day: dayKey(now()), items: items.map(({ kind, id, key, qid }) => ({ kind, id, key, qid, rep: true })) };
+// dayId: a Day-only session replaces only that Day's leftover repeats and keeps the others.
+export function setPending(items, dayId) {
+  const only = dayId && DAYS[dayId] ? keysOf(dayId) : null;
+  const keep = only ? pendingItems().filter(it => !only.has(it.key)) : [];
+  local.pending = { day: dayKey(now()), items: keep.concat(items.map(({ kind, id, key, qid }) => ({ kind, id, key, qid, rep: true }))) };
   saveLocal();
 }
 

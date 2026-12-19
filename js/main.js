@@ -10,7 +10,7 @@ import { resetGlosses, getGloss } from './gloss.js';
 import { SECTIONS, currentScreen, gramScreen } from './views.js';
 import { applyFont, setFont, loadAllFontCss } from './fonts.js';
 
-const VERSION = '0.1.5';
+const VERSION = '0.1.6';
 const ui = { section: 'home', stack: [], sheet: null, confirmDay: null, dayEdit: null, month: null, selDay: null, gloss: null, flip: null, ghMsg: '', backupMsg: '', version: VERSION, wordView: 'all', reveal: new Set() };
 const app = document.getElementById('app');
 const isWide = () => window.innerWidth >= 820;
@@ -123,9 +123,10 @@ const actions = {
   startDay: v => { const d = pickedDate(); store.startDay(v, d); ui.confirmDay = null; },
   editDay: v => { const [mode, id] = [v.slice(0, v.indexOf('|')), v.slice(v.indexOf('|') + 1)]; ui.dayEdit = { mode, id }; },
   saveStartDate: v => { const d = pickedDate(); if (d) store.setStartDate(v, d); ui.dayEdit = null; },
+  prevDay: v => { const st = store.state.started[v]; if (st) store.setStartDate(v, st - 86400000); },
   restartDay: v => { store.restartDay(v); ui.dayEdit = null; },
   keepAsIs: v => { store.keepAsIs(v); },
-  startSession: () => { padData = null; session.start(); return 'session'; },
+  startSession: v => { padData = null; session.start(v || undefined); return 'session'; },
   closeSession: () => { session.close(); afterSession(); },
   flip: () => { session.S.card.step = 'back'; return 'keep'; },
   grade: v => {
