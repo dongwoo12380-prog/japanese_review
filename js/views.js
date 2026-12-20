@@ -1,7 +1,7 @@
 // Screens outside the review session.
 
 import { esc, pill, now, startOfDay, fmtDate, fmtDateTime, daysUntil, dayFrom, getOffsetDays, dayKey } from './util.js';
-import { COURSES, DAYS, G, KIND, PACKS, QTYPE, gLabel, dayLabel, refFromKey, itemTitle, locate, cardsIn, isVisible } from './content.js';
+import { COURSES, DAYS, G, KIND, PACKS, gLabel, dayLabel, refFromKey, itemTitle, locate, cardsIn, isVisible } from './content.js';
 import * as store from './store.js';
 import * as sync from './sync.js';
 import { FONTS, currentFont } from './fonts.js';
@@ -165,14 +165,13 @@ export function gramScreen(gid) {
   const g = G[gid];
   if (!g) return '<p class="info">이 문법을 찾을 수 없어요.</p>';
   const p = store.state.cards['g:' + gid];
-  const qs = g.questions || [];
-  const types = [...new Set(qs.map(q => QTYPE[q.type]))].join(', ');
   let h = `<div class="gram-head"><div class="gram-title jp">${esc(g.title)}</div>${g.meaning ? `<div class="gram-mean">${esc(g.meaning)}</div>` : ''}</div>`;
   if (g.description) h += `<div class="group"><div class="row">${esc(g.description)}</div></div>`;
   if (g.tip) h += `<div class="tip"><b>TIP</b> ${esc(g.tip)}</div>`;
   if (g.connection) h += `<div class="group-title">접속</div><div class="group"><div class="row jp">${esc(g.connection)}</div></div>`;
   if ((g.examples || []).length) h += `<div class="group-title">예문</div><div class="group">${g.examples.map(ex => `<div class="row"><span class="grow"><span class="jp ex-jp">${esc(ex.jp)}</span><br><span class="s">${esc(ex.ko)}</span></span></div>`).join('')}</div>`;
-  h += `<div class="group-title">연결된 문제</div><div class="group"><div class="row">${qs.length ? `${qs.length}개 · ${esc(types)}` : '아직 문제를 준비하는 중이에요. 문제가 생기면 복습에 나와요.'}</div></div>`;
+  const nk = store.noteKey({ kind: 'g', id: gid }), memo = (store.state.notes[nk] || {}).memo || '';
+  h += `<div class="group-title">메모</div><textarea class="gram-memo" data-note="${esc(nk)}" placeholder="수업 필기, 헷갈리는 점, 나만의 예문을 적어 두세요">${esc(memo)}</textarea><p class="memo-status" id="memo-status">쓰는 대로 저장돼요</p>`;
   h += `<div class="group-title">내 복습 상태</div><div class="group">${p ? `
       <div class="row"><span class="grow">상태</span>${p.graduated ? '마스터' : '복습 중'}</div>
       <div class="row"><span class="grow">지금 간격</span>${p.interval}일</div>

@@ -10,7 +10,7 @@ import { resetGlosses, getGloss } from './gloss.js';
 import { SECTIONS, currentScreen, gramScreen } from './views.js';
 import { applyFont, setFont, loadAllFontCss } from './fonts.js';
 
-const VERSION = '0.1.8';
+const VERSION = '0.1.9';
 const ui = { section: 'home', stack: [], sheet: null, confirmDay: null, dayEdit: null, month: null, selDay: null, gloss: null, flip: null, ghMsg: '', backupMsg: '', version: VERSION, wordView: 'all', reveal: new Set() };
 const app = document.getElementById('app');
 const isWide = () => window.innerWidth >= 820;
@@ -243,6 +243,23 @@ document.addEventListener('submit', async e => {
   } catch (err) { ui.ghMsg = err.message || '연결하지 못했어요.'; }
   render();
 });
+
+// Grammar memo: saved as you type (no re-render, so the keyboard stays open).
+let memoTimer = null;
+function saveMemo(el) {
+  clearTimeout(memoTimer);
+  const key = el.dataset.note, prev = store.state.notes[key] || {};
+  const memo = el.value.trim() ? el.value : '';
+  if (memo === (prev.memo || '')) return;
+  store.saveNote(key, memo, prev.sentence || '');
+  const st = document.getElementById('memo-status'); if (st) st.textContent = '저장했어요';
+}
+document.addEventListener('input', e => {
+  const el = e.target.closest('[data-note]'); if (!el) return;
+  const st = document.getElementById('memo-status'); if (st) st.textContent = '저장 중…';
+  clearTimeout(memoTimer); memoTimer = setTimeout(() => saveMemo(el), 500);
+});
+document.addEventListener('focusout', e => { const el = e.target.closest && e.target.closest('[data-note]'); if (el) saveMemo(el); });
 
 document.addEventListener('change', async e => {
   const input = e.target.closest('[data-file="backup"]');

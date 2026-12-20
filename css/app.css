@@ -296,3 +296,6 @@ details.source .url { word-break: break-all; }
   .navbar h1 { font-size: 21px; }
 }
 @media (prefers-reduced-motion: reduce) { .switch i { transition: none; } }
+
+.gram-memo { min-height: 160px; line-height: 1.6; field-sizing: content; }
+.memo-status { margin: 6px 4px 0; font-size: 13px; color: var(--ink-3); }
