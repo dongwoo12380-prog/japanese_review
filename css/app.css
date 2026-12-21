@@ -299,3 +299,7 @@ details.source .url { word-break: break-all; }
 
 .gram-memo { min-height: 160px; line-height: 1.6; field-sizing: content; }
 .memo-status { margin: 6px 4px 0; font-size: 13px; color: var(--ink-3); }
+.session-bar .count { display: inline-flex; align-items: center; gap: 4px; }
+.nav-arrow { border: 0; background: none; color: var(--accent); font-size: 28px; line-height: 1; min-width: 44px; min-height: 44px; padding: 0 6px; cursor: pointer; }
+.nav-arrow:disabled { color: var(--line); cursor: default; }
+.past-info b { color: var(--accent); }

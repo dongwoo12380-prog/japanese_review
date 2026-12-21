@@ -1,6 +1,6 @@
 // Review session: queue, grading and the card / question screens.
 
-import { esc, pill, now, fmtDate, daysUntil, shuffle } from './util.js';
+import { esc, pill, now, fmtDate, daysUntil, shuffle, dayKey } from './util.js';
 import { W, K, G, Q, KIND, QTYPE, gLabel, itemTitle, refFromKey } from './content.js';
 import * as store from './store.js';
 import { MAINT } from './schedule.js';
@@ -17,7 +17,7 @@ function newCardState(item) {
 export function start(dayId) {
   const queue = store.buildSession(dayId);
   // A Day-only session counts just its own cards; the all-in-one session continues today's count.
-  S = { queue, idx: 0, correct: 0, wrong: 0, susp: [], reps: {}, info: '', bal: store.balancer(), dayId: dayId || null, toList: 0,
+  S = { queue, idx: 0, correct: 0, wrong: 0, susp: [], reps: {}, info: '', bal: store.balancer(), dayId: dayId || null, toList: 0, hist: [], view: null,
     done0: dayId ? 0 : store.doneToday(), first0: dayId ? 0 : store.doneFirstToday() };
   if (queue.length) S.card = newCardState(queue[0]);
   savePending();
@@ -26,20 +26,21 @@ export function start(dayId) {
 // 오답노트 다시 풀기: grammar questions only, no effect on the review schedule.
 export function startPractice(qids) {
   const queue = qids.filter(id => Q[id]).map(qid => ({ uid: store.nextUid(), kind: 'g', id: Q[qid].grammarId, key: 'g:' + Q[qid].grammarId, rep: false, qid, practice: true }));
-  S = { queue, idx: 0, correct: 0, wrong: 0, susp: [], reps: {}, info: '', practice: true, removed: 0 };
+  S = { queue, idx: 0, correct: 0, wrong: 0, susp: [], reps: {}, info: '', practice: true, removed: 0, hist: [], view: null };
   if (queue.length) S.card = newCardState(queue[0]);
 }
 
 // 틀린 카드 넘겨보기: word/kanji cards from the wrong-card list, no effect on the review schedule.
 export function startCardPractice(keys) {
   const queue = keys.filter(k => store.state.cards[k]).map(key => { const r = refFromKey(key); return { uid: store.nextUid(), kind: r.kind, id: r.id, key, rep: false, qid: null, practice: true }; });
-  S = { queue, idx: 0, correct: 0, wrong: 0, susp: [], reps: {}, info: '', practice: true, cards: true, removed: 0 };
+  S = { queue, idx: 0, correct: 0, wrong: 0, susp: [], reps: {}, info: '', practice: true, cards: true, removed: 0, hist: [], view: null };
   if (queue.length) S.card = newCardState(queue[0]);
 }
 export function finishCardPractice(remove) {
   const item = S.queue[S.idx];
   if (remove) { store.clearWrongCard(item.key); S.correct++; S.removed++; } else S.wrong++;
   S.info = remove ? '틀린 카드 목록에서 뺐어요.' : '틀린 카드 목록에 그대로 두었어요.';
+  remember(item, null, remove ? '외웠어요' : '아직');
   advance();
 }
 
@@ -48,6 +49,7 @@ export function finishPractice(correct, remove) {
   if (correct) { S.correct++; if (remove) { store.clearWrong(item.qid); S.removed++; } }
   else { S.wrong++; store.recordWrong(item.qid); }
   S.info = !correct ? '틀린 횟수에 더했어요. 오답노트에 그대로 있어요.' : remove ? '오답노트에서 뺐어요.' : '오답노트에 그대로 두었어요.';
+  remember(item, null, correct ? '맞힘' : '틀림');
   advance();
 }
 
@@ -70,9 +72,51 @@ function nextInfo(p) {
   return `다음 복습 ${fmtDate(p.due)} (${daysUntil(p.due)}일 뒤)`;
 }
 
+// ── Going back: every answered card is kept so it can be looked at again;
+// the most recent one can be graded again (its records are put back first).
+
+const clone = x => x === undefined ? undefined : JSON.parse(JSON.stringify(x));
+const put = (obj, k, v) => { if (v === undefined) delete obj[k]; else obj[k] = v; };
+function snapshot(item) {
+  const day = dayKey(now()), st = store.state;
+  return { day, card: clone(st.cards[item.key]), wrongCard: clone(st.wrongCards[item.key]),
+    wrongNote: item.qid ? clone(st.wrongNote[item.qid]) : undefined, log: clone(st.log[day]),
+    done: clone(store.local.done), gCount: clone(store.local.gCount),
+    S: { correct: S.correct, wrong: S.wrong, toList: S.toList || 0, susp: S.susp.length } };
+}
+function remember(item, snap, label) {
+  S.hist.push({ idx: S.idx, card: { ...S.card }, snap, label, info: S.info });
+  S.view = null;
+}
+export function nav(d) {
+  if (!S || !S.hist.length) return;
+  if (d < 0) S.view = S.view === null ? S.hist.length - 1 : Math.max(0, S.view - 1);
+  else if (S.view !== null) S.view = S.view + 1 >= S.hist.length ? null : S.view + 1;
+}
+export function undoLast() {
+  const h = S.hist[S.hist.length - 1];
+  if (!h || !h.snap) return;
+  const s = h.snap, item = S.queue[h.idx], st = store.state;
+  put(st.cards, item.key, s.card);
+  put(st.wrongCards, item.key, s.wrongCard);
+  if (item.qid) put(st.wrongNote, item.qid, s.wrongNote);
+  put(st.log, s.day, s.log);
+  store.local.done = s.done;
+  store.local.gCount = s.gCount || {};
+  Object.assign(S, { correct: s.S.correct, wrong: s.S.wrong, toList: s.S.toList, info: '' });
+  S.susp.length = s.S.susp;
+  S.hist.pop(); S.idx = h.idx; S.view = null;
+  // Flash cards come back with the answer showing; grammar comes back with the picked choice.
+  S.card = { ...h.card, showExpl: false, step: item.kind === 'g' ? h.card.step : 'back' };
+  store.save(); store.saveLocal(); savePending();
+}
+
+const GRADE = { c: '○ 맞음', p: '△ 일부 틀림', w: '✕ 모름', k: '이미 앎' };
+
 export function finishFlash(grade, parts) {
   const item = S.queue[S.idx], p = store.state.cards[item.key];
   if (!p) { advance(); return; }
+  const snap = snapshot(item);
   parts.forEach(x => { p.wrongParts[x] = (p.wrongParts[x] || 0) + 1; });
   if (parts.length) p.lastWrong = parts; else if (grade === 'c' && !item.rep) p.lastWrong = [];
   let res = { p, nowSuspended: false };
@@ -83,16 +127,19 @@ export function finishFlash(grade, parts) {
   // answering ○ later in review takes a card off that list.
   if (!item.rep) { if (grade === 'w' || grade === 'p') { store.recordWrongCard(item.key); S.toList++; } else store.clearWrongCard(item.key); }
   S.info = item.rep ? '다시 보기는 연습이라 일정이 바뀌지 않아요' : `${itemTitle(item).split(' · ')[0]} → ${nextInfo(p)}`;
+  remember(item, snap, GRADE[grade] + (parts.length ? ` (${parts.join(', ')})` : ''));
   advance();
 }
 
 export function finishGrammar(correct, ease) {
   const item = S.queue[S.idx], p = store.state.cards[item.key];
   if (!p) { advance(); return; }
+  const snap = snapshot(item);
   if (!item.rep) { store.gradeGrammar(item.key, correct, ease, item.qid, S.bal); correct ? S.correct++ : S.wrong++; }
   else { p.lastQ = item.qid; store.save(); }
   if (!correct) store.recordWrong(item.qid);
   S.info = item.rep ? '다시 풀기는 연습이라 일정이 바뀌지 않아요' : `문법 ${gLabel(G[item.id])} → ${nextInfo(p)}`;
+  remember(item, snap, correct ? `맞힘 · ${{ h: '어려움', n: '보통', e: '쉬움' }[ease] || ''}` : '틀림');
   advance();
 }
 
@@ -183,8 +230,8 @@ function passageHtml(q, glossOn) {
 // (index in the data) and get the number shown on screen.
 const withNumbers = (text, order) => esc(text).replace(/\{c(\d)\}/g, (_, i) => String(order.indexOf(Number(i)) + 1));
 
-function explanation(item, q) {
-  const ids = q.grammarIds || [item.id], order = S.card.order;
+function explanation(item, q, order = S.card.order) {
+  const ids = q.grammarIds || [item.id];
   let h = `<div class="expl">${ids.filter(id => G[id]).map(id => `<button class="gram-link" data-a="sheet" data-v="${esc(id)}">문법 - ${esc(gLabel(G[id]))} ›</button>`).join('')}`;
   if (q.translation) h += `<div class="expl-box"><div class="ko-tr">${esc(q.translation)}</div>${(q.choicesKo || []).length ? `<ol class="ko-choices">${order.map(i => `<li class="${i === q.answer ? 'ans' : ''}">${esc(q.choicesKo[i])}</li>`).join('')}</ol>` : ''}</div>`;
   h += `<div class="expl-row"><span class="tag">해설</span><div>${withNumbers(q.explanation, order)}</div></div>`;
@@ -198,8 +245,8 @@ function explanation(item, q) {
   return h + '</div>';
 }
 
-function grammarView(item) {
-  const k = S.card, q = Q[item.qid];
+function grammarView(item, k = S.card, past = false) {
+  const q = Q[item.qid];
   const answered = k.picked !== null;
   let h = `<div class="badges">${pill(QTYPE[q.type], 'purple')}${item.rep ? pill('다시 풀기', 'orange') : ''}${item.practice ? pill('오답노트', 'orange') : ''}</div>`;
   if (q.type === 'passage' && q.passage) h += passageHtml(q, true) + `<div class="q-no">${q.number}번 빈칸에 들어갈 말</div>`;
@@ -212,7 +259,8 @@ function grammarView(item) {
     const label = answered ? glossText(q.choices[ci], q.glosses, q.id, true) : esc(q.choices[ci]);
     return `<div class="${cls}" ${answered ? '' : `role="button" tabindex="0" data-a="pick" data-v="${ci}"`}><span class="no">${pos + 1}</span><span class="tx jp">${label}</span>${mark}</div>`;
   }).join('') + '</div>';
-  if (answered && item.practice) {
+  if (past) h += explanation(item, q, k.order);
+  else if (answered && item.practice) {
     if (k.picked === q.answer) {
       h += `<button class="link" data-a="toggleExpl">${k.showExpl ? '해설 접기 ▴' : '해설 보기 ▾'}</button>${k.showExpl ? explanation(item, q) : ''}
         <div class="b">맞혔어요! 오답노트에서 뺄까요?</div><div class="two"><button class="btn ghost" data-a="practiceDone" data-v="keep">그대로 두기</button><button class="btn" data-a="practiceDone" data-v="remove">오답노트에서 빼기</button></div>`;
@@ -230,10 +278,22 @@ function grammarView(item) {
   return h;
 }
 
+function pastView(h) {
+  const item = S.queue[h.idx], isLast = h === S.hist[S.hist.length - 1];
+  let b = `<div class="info past-info"><b>지난 카드</b> · 내 답: ${esc(h.label)}${h.info ? `<br>${esc(h.info)}` : ''}</div>`;
+  if (item.kind === 'g' && Q[item.qid]) b += grammarView(item, h.card, true);
+  else b += `<div class="badges">${pill(KIND[item.kind].label, 'indigo')}</div><div class="card">${flashFront(item, h.card)}${flashBack(item)}</div>`;
+  b += `<button class="btn" data-a="sessNav" data-v="back">${S.queue[S.idx] ? '지금 카드로 돌아가기' : '끝 화면으로'}</button>`;
+  if (isLast && h.snap) b += `<button class="btn ghost" data-a="undoLast">이 카드 다시 채점하기</button><p class="muted small center">채점을 취소하고 이 카드부터 다시 해요.</p>`;
+  return b;
+}
+
 export function view(wide) {
   const item = S.queue[S.idx], total = S.queue.length;
+  const past = S.view !== null ? S.hist[S.view] : null;
   let body;
-  if (!item) {
+  if (past) body = pastView(past);
+  else if (!item) {
     const doneTitle = S.cards ? (total ? '틀린 카드 보기 끝!' : '볼 카드가 없어요') : S.practice ? (total ? '오답노트 다시 풀기 끝!' : '다시 풀 문제가 없어요') : (total ? '오늘 복습 끝!' : '지금 복습할 카드가 없어요');
     body = `<div class="done"><div class="done-mark">✓</div><h2>${doneTitle}</h2></div>
       ${S.practice && S.removed ? `<div class="info">${S.cards ? `틀린 카드 목록에서 ${S.removed}장을` : `오답노트에서 ${S.removed}문제를`} 뺐어요. 복습 일정은 그대로예요.</div>` : ''}
@@ -253,9 +313,12 @@ export function view(wide) {
   const firstAll = (S.first0 || 0) + S.queue.filter(x => !x.rep).length;
   const firstDone = (S.first0 || 0) + S.queue.slice(0, S.idx).filter(x => !x.rep).length;
   const repsLeft = S.practice ? 0 : S.queue.slice(S.idx).filter(x => x.rep).length;
-  const count = !item ? '' : item.rep ? `다시 보기 · 남은 ${repsLeft}장` : `${firstDone + 1} / ${firstAll}${repsLeft ? ` <span class="muted small">· 다시 보기 ${repsLeft}</span>` : ''}`;
+  let count = !item ? '' : item.rep ? `다시 보기 · 남은 ${repsLeft}장` : `${firstDone + 1} / ${firstAll}${repsLeft ? ` <span class="muted small">· 다시 보기 ${repsLeft}</span>` : ''}`;
+  if (past) count = `지난 카드 <span class="muted small">${S.view + 1} / ${S.hist.length}</span>`;
+  const canPrev = S.hist.length && S.view !== 0, canNext = S.view !== null;
+  const navBtn = (d, on, label, ch) => `<button class="nav-arrow" data-a="sessNav" data-v="${d}" aria-label="${label}"${on ? '' : ' disabled'}>${ch}</button>`;
   return `<div class="overlay" role="dialog" aria-label="복습 세션">
-    <div class="session-bar"><button class="link" data-a="closeSession">닫기</button><span class="count">${count}</span><span></span></div>
+    <div class="session-bar"><button class="link" data-a="closeSession">닫기</button><span class="count">${navBtn(-1, canPrev, '이전 카드', '‹')}<span class="count-text">${count}</span>${navBtn(1, canNext, '다음 카드', '›')}</span><span></span></div>
     <div class="progress"><i style="width:${pct}%"></i></div>
     <div class="scroll" id="session-scroll"><div class="inner">${body}</div></div></div>`;
 }

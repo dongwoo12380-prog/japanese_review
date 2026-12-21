@@ -10,7 +10,7 @@ import { resetGlosses, getGloss } from './gloss.js';
 import { SECTIONS, currentScreen, gramScreen } from './views.js';
 import { applyFont, setFont, loadAllFontCss } from './fonts.js';
 
-const VERSION = '0.1.10';
+const VERSION = '0.1.11';
 const ui = { section: 'home', stack: [], sheet: null, confirmDay: null, dayEdit: null, month: null, selDay: null, gloss: null, flip: null, ghMsg: '', backupMsg: '', version: VERSION, wordView: 'all', reveal: new Set() };
 const app = document.getElementById('app');
 const isWide = () => window.innerWidth >= 820;
@@ -129,6 +129,8 @@ const actions = {
   startSession: v => { padData = null; session.start(v || undefined); return 'session'; },
   closeSession: () => { session.close(); afterSession(); },
   flip: () => { session.S.card.step = 'back'; return 'keep'; },
+  sessNav: v => { if (v === 'back') session.S.view = null; else session.nav(Number(v)); return 'session'; },
+  undoLast: () => { padData = null; session.undoLast(); return 'session'; },
   grade: v => {
     if (v === 'c' || v === 'k') session.finishFlash(v, []);
     else if (v === 'p') session.S.card.step = 'parts';
