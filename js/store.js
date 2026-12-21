@@ -420,9 +420,13 @@ export const wrongList = () => Object.entries(state.wrongNote)
 export function recordGood(qid) {
   if (!qid) return;
   const e = state.goodQ[qid] || { n: 0, first: 0, last: 0 };
-  state.goodQ[qid] = { n: e.n + 1, first: e.first || now(), last: now() };
+  // A sentence deleted from the list stays deleted even if answered again.
+  state.goodQ[qid] = { ...e, n: e.n + 1, first: e.first || now(), last: now() };
   save();
 }
+export function removeGood(qid) { const e = state.goodQ[qid]; if (!e) return; state.goodQ[qid] = { ...e, removed: now() }; save(); }
+export function restoreGood(qid) { const e = state.goodQ[qid]; if (!e) return; state.goodQ[qid] = { ...e, removed: 0, restored: now() }; save(); }
+const goodStamp = e => e ? Math.max(e.last || 0, e.removed || 0, e.restored || 0) : -1;
 // Questions answered before the collection existed: a grammar card's last question counts
 // when that day's log does not list the card as wrong. Only adds missing entries.
 export function backfillGood() {
@@ -438,7 +442,7 @@ export function backfillGood() {
   return added;
 }
 export const goodList = () => Object.entries(state.goodQ)
-  .filter(([qid]) => Q[qid])
+  .filter(([qid, e]) => Q[qid] && !e.removed)
   .map(([qid, e]) => ({ qid, ...e, q: Q[qid] }))
   .sort((a, b) => b.last - a.last);
 
@@ -512,7 +516,7 @@ export function merge(a, b) {
   }
   for (const k of new Set([...Object.keys(A.goodQ), ...Object.keys(B.goodQ)])) {
     const x = A.goodQ[k], y = B.goodQ[k];
-    out.goodQ[k] = !x ? y : !y ? x : ((y.last || 0) > (x.last || 0) ? y : x);
+    out.goodQ[k] = goodStamp(y) > goodStamp(x) ? y : x;
   }
   out.settings = (B.settings.updated || 0) > (A.settings.updated || 0) ? B.settings : A.settings;
   out.updated = Math.max(A.updated || 0, B.updated || 0);

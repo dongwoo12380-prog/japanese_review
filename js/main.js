@@ -10,7 +10,7 @@ import { resetGlosses, getGloss } from './gloss.js';
 import { SECTIONS, currentScreen, gramScreen, askSheet, askText, screenAskContext } from './views.js';
 import { applyFont, setFont, loadAllFontCss } from './fonts.js';
 
-const VERSION = '0.1.13';
+const VERSION = '0.1.14';
 const ui = { section: 'home', stack: [], sheet: null, confirmDay: null, dayEdit: null, month: null, selDay: null, gloss: null, flip: null, ghMsg: '', backupMsg: '', version: VERSION, wordView: 'all', reveal: new Set() };
 const app = document.getElementById('app');
 const isWide = () => window.innerWidth >= 820;
@@ -112,7 +112,7 @@ function afterSession() { sync.sync({ onContent: reloadContent, quiet: true }); 
 const pickedDate = () => { const el = document.getElementById('start-date'); return el && /^\d{4}-\d{2}-\d{2}$/.test(el.value) ? keyToTime(el.value) : null; };
 
 const actions = {
-  sec: v => { ui.section = v; ui.stack = []; ui.confirmDay = null; ui.dayEdit = null; return 'top'; },
+  sec: v => { ui.sentUndo = null; ui.section = v; ui.stack = []; ui.confirmDay = null; ui.dayEdit = null; return 'top'; },
   push: v => { if (v === 'fonts:') loadAllFontCss(); ui.stack.push(v); ui.confirmDay = null; ui.dayEdit = null; ui.reveal.clear(); return 'top'; },
   back: () => { ui.stack.pop(); ui.confirmDay = null; ui.dayEdit = null; ui.reveal.clear(); return 'top'; },
   wordView: v => { ui.wordView = v; ui.reveal.clear(); db.local('jr-wordview', v); },
@@ -142,7 +142,14 @@ const actions = {
     return 'keep';
   },
   speak: v => { speakJa(v); return 'none'; },
-  wordsTab: v => { ui.wordsTab = v; ui.reveal.clear(); db.local('jr-wordstab', v); return 'top'; },
+  furi: v => { ui.furi = v; db.local('jr-furi', v); },
+  copySent: (v, el) => {
+    if (navigator.clipboard) navigator.clipboard.writeText(v).then(() => { el.textContent = '✓'; setTimeout(() => { el.textContent = '📋'; }, 1200); }).catch(() => {});
+    return 'none';
+  },
+  delSent: v => { store.removeGood(v); ui.sentUndo = v; },
+  sentRestore: v => { store.restoreGood(v); ui.sentUndo = null; },
+  wordsTab: v => { ui.sentUndo = null; ui.wordsTab = v; ui.reveal.clear(); db.local('jr-wordstab', v); return 'top'; },
   sentView: v => { ui.sentView = v; ui.reveal.clear(); db.local('jr-sentview', v); },
   undoLast: () => { padData = null; session.undoLast(); return 'session'; },
   grade: v => {
@@ -325,6 +332,7 @@ async function boot() {
   ui.wordView = db.local('jr-wordview') || 'all';
   ui.wordsTab = db.local('jr-wordstab') || 'words';
   ui.sentView = db.local('jr-sentview') || 'all';
+  ui.furi = db.local('jr-furi') || 'on';
   applyFont();
   await store.load();
   await loadContent();

@@ -4,7 +4,7 @@ import { esc, pill, now, startOfDay, fmtDate, fmtDateTime, daysUntil, dayFrom, g
 import { COURSES, DAYS, G, KIND, PACKS, gLabel, dayLabel, refFromKey, itemTitle, locate, cardsIn, isVisible } from './content.js';
 import * as store from './store.js';
 import * as sync from './sync.js';
-import { glossText } from './gloss.js';
+import { glossRange } from './gloss.js';
 import { FONTS, currentFont } from './fonts.js';
 
 export const SECTIONS = [
@@ -229,28 +229,45 @@ export function wrongNoteScreen() {
   return h;
 }
 
-// 완성 문장: the question with its blank filled by the answer (answer in bold, words tappable).
-function filledSentence(q) {
-  const [before, after] = q.prompt.split('（　　）');
-  const g = t => glossText(t, q.glosses, q.id, true);
-  return `${g(before)}<b class="ans">${g(q.choices[q.answer])}</b>${g(after ?? '')}`;
+// 완성 문장: the question with its blank filled by the answer (answer in bold, words tappable,
+// furigana from q.furi = [[start, end, reading], …] when on).
+function filledSentence(q, furi) {
+  const [before, after = ''] = q.prompt.split('（　　）'), ans = q.choices[q.answer];
+  const s = before + ans + after, A = before.length, Z = A + ans.length;
+  const segs = furi ? (q.furi || []) : [];
+  const inner = (a, b) => {
+    let o = '', i = a;
+    for (const [x, y, r] of segs) {
+      if (x < i || y > b) continue;
+      o += esc(s.slice(i, x)) + `<ruby>${esc(s.slice(x, y))}<rt>${esc(r)}</rt></ruby>`;
+      i = y;
+    }
+    return o + esc(s.slice(i, b));
+  };
+  const part = (a, b) => glossRange(s, a, b, q.glosses, q.id, inner);
+  return `${part(0, A)}<b class="ans">${part(A, Z)}</b>${part(Z, s.length)}`;
 }
 export const plainSentence = q => q.prompt.replace('（　　）', q.choices[q.answer]);
 // The answer part of a translation is written "( … )"; show it bold without the brackets.
 const koSentence = t => esc(t).replace(/\( ([^()]*?) \)/g, '<b>$1</b>');
+const koPlain = t => String(t || '').replace(/\( ([^()]*?) \)/g, '$1');
 
 function sentencesScreen(ui) {
   const list = store.goodList();
   const mode = ui.sentView;
   let h = `<div class="seg" role="group" aria-label="해석 보기">${[['all', '해석 같이 보기'], ['jp', '일본어만']].map(([v, l]) => `<button data-a="sentView" data-v="${v}" aria-pressed="${mode === v}">${l}</button>`).join('')}</div>`;
+  h += `<div class="seg" role="group" aria-label="후리가나">${[['on', '후리가나 ON'], ['off', '후리가나 OFF']].map(([v, l]) => `<button data-a="furi" data-v="${v}" aria-pressed="${ui.furi === v}">${l}</button>`).join('')}</div>`;
   if (mode === 'jp') h += '<p class="muted small seg-hint">흐린 해석을 누르면 보여요.</p>';
+  if (ui.sentUndo) h += `<div class="info row-undo">문장을 지웠어요. <button class="link" data-a="sentRestore" data-v="${esc(ui.sentUndo)}">되돌리기</button></div>`;
   h += `<p class="muted">문법 문제를 맞히면 빈칸을 채운 문장이 여기에 모여요 (${list.length}개). 단어를 누르면 뜻이, 🔊를 누르면 읽어 줘요.</p>`;
   if (!list.length) return h + '<div class="group"><div class="empty">아직 모은 문장이 없어요. 문법 복습에서 문제를 맞혀 보세요.</div></div>';
   h += '<div class="group">' + list.map(x => {
     const q = x.q, open = mode === 'all' || ui.reveal.has('s:' + x.qid);
     const ko = q.translation ? (open ? `<div class="s sent-ko">${koSentence(q.translation)}</div>` : `<button class="s sent-ko hid" data-a="reveal" data-v="s:${esc(x.qid)}" aria-label="해석 보기">${koSentence(q.translation)}</button>`) : '';
     const gl = G[q.grammarId] ? `<button class="link small" data-a="push" data-v="gram:${esc(q.grammarId)}">${esc(gLabel(G[q.grammarId]))} ›</button>` : '';
-    return `<div class="row sent-row"><div class="grow"><div class="jp sent">${filledSentence(q)}</div>${ko}${gl}</div><button class="icon-btn" data-a="speak" data-v="${esc(plainSentence(q))}" aria-label="소리 내어 읽기">🔊</button></div>`;
+    const copy = plainSentence(q) + (q.translation ? '\n' + koPlain(q.translation) : '');
+    return `<div class="row sent-row"><div class="grow"><div class="jp sent${ui.furi === 'on' ? ' furi' : ''}">${filledSentence(q, ui.furi === 'on')}</div>${ko}${gl}</div>
+      <div class="sent-tools"><button class="icon-btn" data-a="speak" data-v="${esc(plainSentence(q))}" aria-label="소리 내어 읽기">🔊</button><button class="icon-btn" data-a="copySent" data-v="${esc(copy)}" aria-label="문장 복사">📋</button><button class="icon-btn" data-a="delSent" data-v="${esc(x.qid)}" aria-label="문장 삭제">🗑</button></div></div>`;
   }).join('') + '</div>';
   return h;
 }

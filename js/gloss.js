@@ -46,3 +46,31 @@ export function glossWord(g, from, label) {
   const id = register(g, from);
   return `<span class="gw" role="button" tabindex="0" data-a="gloss" data-v="${id}">${esc(label ?? g.d ?? g.t)}</span>`;
 }
+
+// Same marking as glossText, for the range [from, to) of s, with the inner HTML of each piece
+// made by inner(a, b) (e.g. to add furigana). Plain stretches are passed whole.
+export function glossRange(s, a0, b0, glosses, from, inner) {
+  const list = (glosses || []).filter(g => g.t).slice().sort((a, b) => b.t.length - a.t.length);
+  const marks = new Array(b0 - a0).fill(null);
+  const part = s.slice(a0, b0);
+  for (const g of list) {
+    let i = part.indexOf(g.t);
+    while (i !== -1) {
+      let free = true;
+      for (let j = i; j < i + g.t.length; j++) if (marks[j]) { free = false; break; }
+      if (free) { marks[i] = { g, len: g.t.length }; for (let j = i + 1; j < i + g.t.length; j++) marks[j] = 'x'; }
+      i = part.indexOf(g.t, i + 1);
+    }
+  }
+  let out = '', run = a0;
+  for (let i = 0; i < part.length;) {
+    const m = marks[i];
+    if (m && m !== 'x') {
+      out += inner(run, a0 + i);
+      const id = register(m.g, from);
+      out += `<span class="gw" role="button" tabindex="0" data-a="gloss" data-v="${id}">${inner(a0 + i, a0 + i + m.len)}</span>`;
+      i += m.len; run = a0 + i;
+    } else i++;
+  }
+  return out + inner(run, b0);
+}
