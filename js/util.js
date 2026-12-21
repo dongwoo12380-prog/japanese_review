@@ -8,7 +8,10 @@ export const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;'
 let offsetDays = 0;
 export const setOffsetDays = n => { offsetDays = n || 0; };
 export const getOffsetDays = () => offsetDays;
-export const now = () => Date.now() + offsetDays * DAYMS;
+// A study day runs from 4am to 4am: reviews done at 2am still count as the day before.
+// All schedule time is "study time" (real time minus 4h), so due dates stay midnights.
+export const DAY_START_H = 4;
+export const now = () => Date.now() + offsetDays * DAYMS - DAY_START_H * 3600000;
 
 export const startOfDay = t => { const d = new Date(t); d.setHours(0, 0, 0, 0); return d.getTime(); };
 export const dayFrom = (n, t) => { const d = new Date(startOfDay(t)); d.setDate(d.getDate() + n); return d.getTime(); };

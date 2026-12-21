@@ -124,7 +124,7 @@ export function sync({ onContent, quiet } = {}) {
         if (body !== remoteBody) {
           const put = await gh(`contents/${PROGRESS}`, {
             method: 'PUT',
-            body: JSON.stringify({ message: `기록 동기화 ${new Date(now()).toISOString()}`, content: utf8ToB64(body), ...(remote ? { sha: remote.sha } : {}) }),
+            body: JSON.stringify({ message: `기록 동기화 ${new Date().toISOString()}`, content: utf8ToB64(body), ...(remote ? { sha: remote.sha } : {}) }),
           });
           if (put.status === 409 || put.status === 422) continue;   // someone else wrote first: merge again
           if (!put.ok) throw new Error(explain(put, '기록 올리기'));
