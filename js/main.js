@@ -34,7 +34,7 @@ function render() {
   const wide = isWide();
   const { title, body } = currentScreen(ui);
   const back = ui.stack.length ? `<button class="back" data-a="back">‹ 뒤로</button>` : '';
-  const main = `<main class="main"><header class="navbar">${back}<h1>${esc(title)}</h1><button class="nav-ask" data-a="askOpen" aria-label="AI에게 질문">💬</button></header><div class="scroll" id="main-scroll"><div class="inner">${body}</div></div></main>`;
+  const main = `<main class="main"><header class="navbar">${back}<h1>${esc(title)}</h1><button class="nav-ask" data-a="askOpen" aria-label="AI에게 질문">💬 AI</button></header><div class="scroll" id="main-scroll"><div class="inner">${body}</div></div></main>`;
   const nav = SECTIONS.map(([id, label, icon]) => wide
     ? `<button class="side-item" data-a="sec" data-v="${id}" aria-current="${ui.section === id && !ui.stack.length}"><span class="ico">${icon}</span>${label}</button>`
     : `<button class="tab" data-a="sec" data-v="${id}" aria-current="${ui.section === id}"><span class="ico">${icon}</span>${label}</button>`).join('');
