@@ -46,7 +46,7 @@ export function finishCardPractice(remove) {
 
 export function finishPractice(correct, remove) {
   const item = S.queue[S.idx];
-  if (correct) { S.correct++; if (remove) { store.clearWrong(item.qid); S.removed++; } }
+  if (correct) { S.correct++; store.recordGood(item.qid); if (remove) { store.clearWrong(item.qid); S.removed++; } }
   else { S.wrong++; store.recordWrong(item.qid); }
   S.info = !correct ? '틀린 횟수에 더했어요. 오답노트에 그대로 있어요.' : remove ? '오답노트에서 뺐어요.' : '오답노트에 그대로 두었어요.';
   remember(item, null, correct ? '맞힘' : '틀림');
@@ -80,7 +80,7 @@ const put = (obj, k, v) => { if (v === undefined) delete obj[k]; else obj[k] = v
 function snapshot(item) {
   const day = dayKey(now()), st = store.state;
   return { day, card: clone(st.cards[item.key]), wrongCard: clone(st.wrongCards[item.key]),
-    wrongNote: item.qid ? clone(st.wrongNote[item.qid]) : undefined, log: clone(st.log[day]),
+    wrongNote: item.qid ? clone(st.wrongNote[item.qid]) : undefined, goodQ: item.qid ? clone(st.goodQ[item.qid]) : undefined, log: clone(st.log[day]),
     done: clone(store.local.done), gCount: clone(store.local.gCount),
     S: { correct: S.correct, wrong: S.wrong, toList: S.toList || 0, susp: S.susp.length } };
 }
@@ -99,7 +99,7 @@ export function undoLast() {
   const s = h.snap, item = S.queue[h.idx], st = store.state;
   put(st.cards, item.key, s.card);
   put(st.wrongCards, item.key, s.wrongCard);
-  if (item.qid) put(st.wrongNote, item.qid, s.wrongNote);
+  if (item.qid) { put(st.wrongNote, item.qid, s.wrongNote); put(st.goodQ, item.qid, s.goodQ); }
   put(st.log, s.day, s.log);
   store.local.done = s.done;
   store.local.gCount = s.gCount || {};
@@ -137,7 +137,7 @@ export function finishGrammar(correct, ease) {
   const snap = snapshot(item);
   if (!item.rep) { store.gradeGrammar(item.key, correct, ease, item.qid, S.bal); correct ? S.correct++ : S.wrong++; }
   else { p.lastQ = item.qid; store.save(); }
-  if (!correct) store.recordWrong(item.qid);
+  if (!correct) store.recordWrong(item.qid); else store.recordGood(item.qid);
   S.info = item.rep ? '다시 풀기는 연습이라 일정이 바뀌지 않아요' : `문법 ${gLabel(G[item.id])} → ${nextInfo(p)}`;
   remember(item, snap, correct ? `맞힘 · ${{ h: '어려움', n: '보통', e: '쉬움' }[ease] || ''}` : '틀림');
   advance();
@@ -318,7 +318,63 @@ export function view(wide) {
   const canPrev = S.hist.length && S.view !== 0, canNext = S.view !== null;
   const navBtn = (d, on, label, ch) => `<button class="nav-arrow" data-a="sessNav" data-v="${d}" aria-label="${label}"${on ? '' : ' disabled'}>${ch}</button>`;
   return `<div class="overlay" role="dialog" aria-label="복습 세션">
-    <div class="session-bar"><button class="link" data-a="closeSession">닫기</button><span class="count">${navBtn(-1, canPrev, '이전 카드', '‹')}<span class="count-text">${count}</span>${navBtn(1, canNext, '다음 카드', '›')}</span><span></span></div>
+    <div class="session-bar"><button class="link" data-a="closeSession">닫기</button><span class="count">${navBtn(-1, canPrev, '이전 카드', '‹')}<span class="count-text">${count}</span>${navBtn(1, canNext, '다음 카드', '›')}</span><span class="bar-right">${item || past ? '<button class="link" data-a="askOpen">💬 질문</button>' : ''}</span></div>
     <div class="progress"><i style="width:${pct}%"></i></div>
-    <div class="scroll" id="session-scroll"><div class="inner">${body}</div></div></div>`;
+    <div class="scroll" id="session-scroll"><div class="inner">${body}</div></div></div>${S.ask ? askSheet() : ''}`;
+}
+
+// ── Asking Claude / Gemini about the card on screen (opens their app or site; nothing is sent from here) ──
+
+// The card on screen: the past card being looked at, or the current one.
+function shownCard() {
+  if (S.view !== null && S.hist[S.view]) { const h = S.hist[S.view]; return { item: S.queue[h.idx], k: h.card, revealed: true }; }
+  const item = S.queue[S.idx];
+  if (!item) return null;
+  const k = S.card;
+  return { item, k, revealed: item.kind === 'g' ? k.picked !== null : k.step !== 'front' };
+}
+
+export function askContext() {
+  const c = shownCard();
+  if (!c) return '';
+  const { item, k, revealed } = c, L = [];
+  if (item.kind === 'g' && Q[item.qid]) {
+    const q = Q[item.qid], order = k.order || q.choices.map((_, i) => i), no = i => order.indexOf(i) + 1;
+    L.push('일본어(JLPT N3) 문법 문제를 공부하고 있어.', `문제: ${q.prompt}`, `선택지: ${order.map((ci, pos) => `${pos + 1}. ${q.choices[ci]}`).join('  ')}`);
+    if (revealed) {
+      L.push(`정답: ${no(q.answer)}. ${q.choices[q.answer]}`);
+      if (k.picked !== null && k.picked !== undefined && k.picked !== q.answer) L.push(`내가 고른 답: ${no(k.picked)}. ${q.choices[k.picked]}`);
+      if (q.translation) L.push(`해석: ${q.translation}`);
+    }
+    if (G[item.id]) L.push(`관련 문법: ${gLabel(G[item.id])}${G[item.id].meaning ? ` (${G[item.id].meaning})` : ''}`);
+  } else if (item.kind === 'wj' || item.kind === 'wk') {
+    const w = W[item.id];
+    L.push('일본어(JLPT N3) 단어를 공부하고 있어.');
+    if (revealed || item.kind === 'wj') L.push(`단어: ${w.word}${revealed ? ` (${w.reading})` : ''}`);
+    if (revealed || item.kind === 'wk') L.push(`뜻: ${w.meaning}`);
+    if (revealed && w.example) L.push(`예문: ${w.example.jp} — ${w.example.ko}`);
+  } else {
+    const kj = K[item.id];
+    L.push('일본어(JLPT N3) 한자를 공부하고 있어.');
+    if (revealed || item.kind === 'kj') L.push(`한자: ${kj.character}`);
+    if (revealed) L.push(`음독: ${(kj.onyomi || []).join('・') || '-'} / 훈독: ${(kj.kunyomi || []).join('・') || '-'}`);
+    if (revealed || item.kind === 'km') L.push(`뜻: ${[kj.koreanReading, kj.meaning].filter(Boolean).join(' · ')}`);
+  }
+  return L.join('\n');
+}
+
+export function askText(question) {
+  return `${askContext()}\n\n질문: ${question.trim() || '이걸 쉽게 설명해 줘. 헷갈리기 쉬운 비슷한 표현이 있으면 같이 비교해 줘.'}\n한국어로 답해 줘.`;
+}
+
+function askSheet() {
+  return `<div class="sheet-back" data-a="askClose"></div><div class="sheet ask-sheet" role="dialog" aria-label="AI에게 질문">
+    <header class="navbar"><h1>AI에게 질문</h1><button class="back" data-a="askClose">닫기</button></header>
+    <div class="scroll"><div class="inner">
+      <textarea id="ask-q" placeholder="궁금한 점을 적어요. 비워 두면 '쉽게 설명해 줘'로 물어봐요.">${esc(S.askDraft || '')}</textarea>
+      <div class="two"><button class="btn" data-a="askGo" data-v="claude">Claude에게 묻기</button><button class="btn ghost" data-a="askGo" data-v="gemini">Gemini에게 묻기</button></div>
+      <p class="muted small">지금 카드 내용과 질문이 함께 복사돼요. 앱이 열렸는데 입력칸이 비어 있으면 붙여넣기 하세요. 복습 진행은 그대로 남아 있어요.</p>
+      <div class="group-title">같이 보내는 내용</div>
+      <pre class="ask-ctx">${esc(askContext())}</pre>
+    </div></div></div>`;
 }

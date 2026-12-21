@@ -10,7 +10,7 @@ import { resetGlosses, getGloss } from './gloss.js';
 import { SECTIONS, currentScreen, gramScreen } from './views.js';
 import { applyFont, setFont, loadAllFontCss } from './fonts.js';
 
-const VERSION = '0.1.11';
+const VERSION = '0.1.12';
 const ui = { section: 'home', stack: [], sheet: null, confirmDay: null, dayEdit: null, month: null, selDay: null, gloss: null, flip: null, ghMsg: '', backupMsg: '', version: VERSION, wordView: 'all', reveal: new Set() };
 const app = document.getElementById('app');
 const isWide = () => window.innerWidth >= 820;
@@ -130,6 +130,19 @@ const actions = {
   closeSession: () => { session.close(); afterSession(); },
   flip: () => { session.S.card.step = 'back'; return 'keep'; },
   sessNav: v => { if (v === 'back') session.S.view = null; else session.nav(Number(v)); return 'session'; },
+  askOpen: () => { session.S.ask = true; return 'keep'; },
+  askClose: () => { const t = document.getElementById('ask-q'); if (t) session.S.askDraft = t.value; session.S.ask = false; return 'keep'; },
+  askGo: v => {
+    const t = document.getElementById('ask-q'), text = session.askText(t ? t.value : '');
+    if (navigator.clipboard) navigator.clipboard.writeText(text).catch(() => {});
+    const url = v === 'claude' ? 'https://claude.ai/new?q=' + encodeURIComponent(text) : 'https://gemini.google.com/app?q=' + encodeURIComponent(text);
+    window.open(url, '_blank', 'noopener');
+    session.S.ask = false; session.S.askDraft = '';
+    return 'keep';
+  },
+  speak: v => { speakJa(v); return 'none'; },
+  wordsTab: v => { ui.wordsTab = v; ui.reveal.clear(); db.local('jr-wordstab', v); return 'top'; },
+  sentView: v => { ui.sentView = v; ui.reveal.clear(); db.local('jr-sentview', v); },
   undoLast: () => { padData = null; session.undoLast(); return 'session'; },
   grade: v => {
     if (v === 'c' || v === 'k') session.finishFlash(v, []);
@@ -195,6 +208,17 @@ const actions = {
   flipMove: v => { ui.flip.i = Math.max(0, Math.min(ui.flip.list.length - 1, ui.flip.i + Number(v))); ui.flip.open = false; },
   flipClose: () => { ui.flip = null; },
 };
+
+// Read a Japanese sentence aloud with the phone's built-in voice.
+function speakJa(text) {
+  if (!('speechSynthesis' in window) || !text) return;
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = 'ja-JP'; u.rate = 0.9;
+  const v = speechSynthesis.getVoices().find(x => x.lang && x.lang.replace('_', '-').startsWith('ja'));
+  if (v) u.voice = v;
+  speechSynthesis.speak(u);
+}
 
 async function reloadContent() { await loadContent(); render(); }
 
@@ -291,6 +315,8 @@ async function boot() {
   db.requestPersist();
   setOffsetDays(Number(db.local('jr-offset') || 0));
   ui.wordView = db.local('jr-wordview') || 'all';
+  ui.wordsTab = db.local('jr-wordstab') || 'words';
+  ui.sentView = db.local('jr-sentview') || 'all';
   applyFont();
   await store.load();
   await loadContent();

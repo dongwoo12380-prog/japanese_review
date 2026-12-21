@@ -20,7 +20,7 @@ export function deviceId() {
 }
 
 const emptyProgress = () => ({
-  version: 2, cards: {}, started: {}, startedEdit: {}, notes: {}, log: {}, wordbook: {}, wrongNote: {}, wrongCards: {},
+  version: 2, cards: {}, started: {}, startedEdit: {}, notes: {}, log: {}, wordbook: {}, wrongNote: {}, wrongCards: {}, goodQ: {},
   settings: { cap: DEFAULT_CAP, packs: {}, updated: 0 }, updated: 0,
 });
 
@@ -415,6 +415,19 @@ export const wrongList = () => Object.entries(state.wrongNote)
   .map(([qid, e]) => ({ qid, ...e, q: Q[qid] }))
   .sort((a, b) => b.last - a.last);
 
+// ── Grammar questions answered correctly: their completed sentences are kept for reading practice ──
+
+export function recordGood(qid) {
+  if (!qid) return;
+  const e = state.goodQ[qid] || { n: 0, first: 0, last: 0 };
+  state.goodQ[qid] = { n: e.n + 1, first: e.first || now(), last: now() };
+  save();
+}
+export const goodList = () => Object.entries(state.goodQ)
+  .filter(([qid]) => Q[qid])
+  .map(([qid, e]) => ({ qid, ...e, q: Q[qid] }))
+  .sort((a, b) => b.last - a.last);
+
 // ── Word/kanji cards answered △ or ✕ in review, to flip through apart from the schedule ──────
 
 export function recordWrongCard(key) {
@@ -482,6 +495,10 @@ export function merge(a, b) {
     const x = A.wrongCards[k], y = B.wrongCards[k];
     const stamp = e => e ? Math.max(e.last || 0, e.cleared || 0) : -1;
     out.wrongCards[k] = stamp(y) > stamp(x) ? y : x;
+  }
+  for (const k of new Set([...Object.keys(A.goodQ), ...Object.keys(B.goodQ)])) {
+    const x = A.goodQ[k], y = B.goodQ[k];
+    out.goodQ[k] = !x ? y : !y ? x : ((y.last || 0) > (x.last || 0) ? y : x);
   }
   out.settings = (B.settings.updated || 0) > (A.settings.updated || 0) ? B.settings : A.settings;
   out.updated = Math.max(A.updated || 0, B.updated || 0);

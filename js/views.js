@@ -4,6 +4,7 @@ import { esc, pill, now, startOfDay, fmtDate, fmtDateTime, daysUntil, dayFrom, g
 import { COURSES, DAYS, G, KIND, PACKS, gLabel, dayLabel, refFromKey, itemTitle, locate, cardsIn, isVisible } from './content.js';
 import * as store from './store.js';
 import * as sync from './sync.js';
+import { glossText } from './gloss.js';
 import { FONTS, currentFont } from './fonts.js';
 
 export const SECTIONS = [
@@ -228,9 +229,37 @@ export function wrongNoteScreen() {
   return h;
 }
 
-export function wordsScreen() {
+// 완성 문장: the question with its blank filled by the answer (answer in bold, words tappable).
+function filledSentence(q) {
+  const [before, after] = q.prompt.split('（　　）');
+  const g = t => glossText(t, q.glosses, q.id, true);
+  return `${g(before)}<b class="ans">${g(q.choices[q.answer])}</b>${g(after ?? '')}`;
+}
+export const plainSentence = q => q.prompt.replace('（　　）', q.choices[q.answer]);
+// The answer part of a translation is written "( … )"; show it bold without the brackets.
+const koSentence = t => esc(t).replace(/\( ([^()]*?) \)/g, '<b>$1</b>');
+
+function sentencesScreen(ui) {
+  const list = store.goodList();
+  const mode = ui.sentView;
+  let h = `<div class="seg" role="group" aria-label="해석 보기">${[['all', '해석 같이 보기'], ['jp', '일본어만']].map(([v, l]) => `<button data-a="sentView" data-v="${v}" aria-pressed="${mode === v}">${l}</button>`).join('')}</div>`;
+  if (mode === 'jp') h += '<p class="muted small seg-hint">흐린 해석을 누르면 보여요.</p>';
+  h += `<p class="muted">문법 문제를 맞히면 빈칸을 채운 문장이 여기에 모여요 (${list.length}개). 단어를 누르면 뜻이, 🔊를 누르면 읽어 줘요.</p>`;
+  if (!list.length) return h + '<div class="group"><div class="empty">아직 모은 문장이 없어요. 문법 복습에서 문제를 맞혀 보세요.</div></div>';
+  h += '<div class="group">' + list.map(x => {
+    const q = x.q, open = mode === 'all' || ui.reveal.has('s:' + x.qid);
+    const ko = q.translation ? (open ? `<div class="s sent-ko">${koSentence(q.translation)}</div>` : `<button class="s sent-ko hid" data-a="reveal" data-v="s:${esc(x.qid)}" aria-label="해석 보기">${koSentence(q.translation)}</button>`) : '';
+    const gl = G[q.grammarId] ? `<button class="link small" data-a="push" data-v="gram:${esc(q.grammarId)}">${esc(gLabel(G[q.grammarId]))} ›</button>` : '';
+    return `<div class="row sent-row"><div class="grow"><div class="jp sent">${filledSentence(q)}</div>${ko}${gl}</div><button class="icon-btn" data-a="speak" data-v="${esc(plainSentence(q))}" aria-label="소리 내어 읽기">🔊</button></div>`;
+  }).join('') + '</div>';
+  return h;
+}
+
+export function wordsScreen(ui) {
+  const tabs = `<div class="seg" role="group" aria-label="단어장 종류">${[['words', '단어'], ['sents', '문장']].map(([v, l]) => `<button data-a="wordsTab" data-v="${v}" aria-pressed="${ui.wordsTab === v}">${l}</button>`).join('')}</div>`;
+  if (ui.wordsTab === 'sents') return tabs + sentencesScreen(ui);
   const list = store.wordbookList();
-  let h = '<p class="muted">문법 문제를 풀다가 모르는 단어를 누르고 [+]로 모은 단어예요. 오늘의 복습과는 따로, 원할 때 넘겨 봐요.</p>';
+  let h = tabs + '<p class="muted">문법 문제를 풀다가 모르는 단어를 누르고 [+]로 모은 단어예요. 오늘의 복습과는 따로, 원할 때 넘겨 봐요.</p>';
   h += `<button class="btn" data-a="flipStart" ${list.length ? '' : 'disabled'}>단어장 넘겨보기 (${list.length}개)</button>`;
   h += `<div class="group">${list.length ? list.map(w => `<div class="row"><span class="grow"><span class="t jp word">${esc(w.t)}</span><br><span class="s jp">${esc(w.r)}</span></span><span class="meaning">${esc(w.m)}</span><button class="icon-btn" data-a="removeWord" data-v="${esc(w.key)}" aria-label="${esc(w.t)} 삭제">✕</button></div>`).join('') : '<div class="empty">아직 모은 단어가 없어요.</div>'}</div>`;
   return h;
