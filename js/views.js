@@ -265,6 +265,48 @@ export function wordsScreen(ui) {
   return h;
 }
 
+// ── AI에게 질문: what the screen shows, sent along with the question ──
+
+const GENERAL = '일본어(JLPT N3)를 공부하고 있어.';
+export function grammarContext(g) {
+  const L = ['일본어(JLPT N3) 문법을 공부하고 있어.', `문법: ${g.title}${g.meaning ? ` (${g.meaning})` : ''}`];
+  if (g.description) L.push(`설명: ${g.description}`);
+  if (g.connection) L.push(`접속: ${g.connection}`);
+  (g.examples || []).slice(0, 3).forEach(ex => L.push(`예문: ${ex.jp} — ${ex.ko}`));
+  const memo = (store.state.notes[store.noteKey({ kind: 'g', id: g.id })] || {}).memo;
+  if (memo) L.push(`내 메모: ${memo}`);
+  return L.join('\n');
+}
+export function screenAskContext(ui) {
+  const top = ui.stack[ui.stack.length - 1];
+  if (ui.sheet && G[ui.sheet]) return grammarContext(G[ui.sheet]);
+  if (top) {
+    const i = top.indexOf(':'), type = top.slice(0, i), id = top.slice(i + 1);
+    if (type === 'gram' && G[id]) return grammarContext(G[id]);
+    if (type === 'day' && DAYS[id]) {
+      const { course, day } = DAYS[id];
+      const L = [`일본어 ${course.title} ${dayLabel(day)} 내용을 공부하고 있어.`];
+      if (day.grammar) L.push(`이 Day의 문법: ${day.grammar.map(g => g.title).join(', ')}`);
+      if (day.words) L.push(`단어 ${day.words.length}개: ${day.words.slice(0, 40).map(w => w.word).join(', ')}${day.words.length > 40 ? ' …' : ''}`);
+      return L.join('\n');
+    }
+  }
+  if (ui.section === 'words' && !top && ui.wordsTab === 'sents') return '일본어(JLPT N3) 문법 문제에서 맞힌 문장들을 읽으며 연습하고 있어.';
+  return GENERAL;
+}
+export const askText = (ctx, question) => `${ctx}\n\n질문: ${question.trim() || '이걸 쉽게 설명해 줘. 헷갈리기 쉬운 비슷한 표현이 있으면 같이 비교해 줘.'}\n한국어로 답해 줘.`;
+export function askSheet(ctx, draft) {
+  return `<div class="sheet-back" data-a="askClose"></div><div class="sheet ask-sheet" role="dialog" aria-label="AI에게 질문">
+    <header class="navbar"><h1>AI에게 질문</h1><button class="back" data-a="askClose">닫기</button></header>
+    <div class="scroll"><div class="inner">
+      <textarea id="ask-q" placeholder="궁금한 점을 적어요. 비워 두면 '쉽게 설명해 줘'로 물어봐요.">${esc(draft || '')}</textarea>
+      <div class="two"><button class="btn" data-a="askGo" data-v="claude">Claude에게 묻기</button><button class="btn ghost" data-a="askGo" data-v="gemini">Gemini에게 묻기</button></div>
+      <p class="muted small">지금 화면 내용과 질문이 함께 복사돼요. 앱이 열렸는데 입력칸이 비어 있으면 붙여넣기 하세요. 하던 곳은 그대로 남아 있어요.</p>
+      <div class="group-title">같이 보내는 내용</div>
+      <pre class="ask-ctx">${esc(ctx)}</pre>
+    </div></div></div>`;
+}
+
 export function settingsScreen(ui) {
   const c = sync.config(), st = store.state;
   const last = store.local.lastSync ? fmtDateTime(store.local.lastSync) : '아직 없음';

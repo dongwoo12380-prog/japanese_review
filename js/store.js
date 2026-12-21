@@ -423,6 +423,20 @@ export function recordGood(qid) {
   state.goodQ[qid] = { n: e.n + 1, first: e.first || now(), last: now() };
   save();
 }
+// Questions answered before the collection existed: a grammar card's last question counts
+// when that day's log does not list the card as wrong. Only adds missing entries.
+export function backfillGood() {
+  let added = 0;
+  for (const [key, p] of Object.entries(state.cards)) {
+    if (!key.startsWith('g:') || !p.lastQ || !p.last || !Q[p.lastQ] || state.goodQ[p.lastQ]) continue;
+    const day = state.log[dayKey(p.last)];
+    if (!day || Object.values(day).some(e => (e.wrong || []).includes(key))) continue;
+    state.goodQ[p.lastQ] = { n: 1, first: p.last, last: p.last };
+    added++;
+  }
+  if (added) save();
+  return added;
+}
 export const goodList = () => Object.entries(state.goodQ)
   .filter(([qid]) => Q[qid])
   .map(([qid, e]) => ({ qid, ...e, q: Q[qid] }))

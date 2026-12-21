@@ -320,7 +320,7 @@ export function view(wide) {
   return `<div class="overlay" role="dialog" aria-label="복습 세션">
     <div class="session-bar"><button class="link" data-a="closeSession">닫기</button><span class="count">${navBtn(-1, canPrev, '이전 카드', '‹')}<span class="count-text">${count}</span>${navBtn(1, canNext, '다음 카드', '›')}</span><span class="bar-right">${item || past ? '<button class="link" data-a="askOpen">💬 질문</button>' : ''}</span></div>
     <div class="progress"><i style="width:${pct}%"></i></div>
-    <div class="scroll" id="session-scroll"><div class="inner">${body}</div></div></div>${S.ask ? askSheet() : ''}`;
+    <div class="scroll" id="session-scroll"><div class="inner">${body}</div></div></div>`;
 }
 
 // ── Asking Claude / Gemini about the card on screen (opens their app or site; nothing is sent from here) ──
@@ -363,18 +363,3 @@ export function askContext() {
   return L.join('\n');
 }
 
-export function askText(question) {
-  return `${askContext()}\n\n질문: ${question.trim() || '이걸 쉽게 설명해 줘. 헷갈리기 쉬운 비슷한 표현이 있으면 같이 비교해 줘.'}\n한국어로 답해 줘.`;
-}
-
-function askSheet() {
-  return `<div class="sheet-back" data-a="askClose"></div><div class="sheet ask-sheet" role="dialog" aria-label="AI에게 질문">
-    <header class="navbar"><h1>AI에게 질문</h1><button class="back" data-a="askClose">닫기</button></header>
-    <div class="scroll"><div class="inner">
-      <textarea id="ask-q" placeholder="궁금한 점을 적어요. 비워 두면 '쉽게 설명해 줘'로 물어봐요.">${esc(S.askDraft || '')}</textarea>
-      <div class="two"><button class="btn" data-a="askGo" data-v="claude">Claude에게 묻기</button><button class="btn ghost" data-a="askGo" data-v="gemini">Gemini에게 묻기</button></div>
-      <p class="muted small">지금 카드 내용과 질문이 함께 복사돼요. 앱이 열렸는데 입력칸이 비어 있으면 붙여넣기 하세요. 복습 진행은 그대로 남아 있어요.</p>
-      <div class="group-title">같이 보내는 내용</div>
-      <pre class="ask-ctx">${esc(askContext())}</pre>
-    </div></div></div>`;
-}

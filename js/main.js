@@ -7,10 +7,10 @@ import * as store from './store.js';
 import * as sync from './sync.js';
 import * as session from './session.js';
 import { resetGlosses, getGloss } from './gloss.js';
-import { SECTIONS, currentScreen, gramScreen } from './views.js';
+import { SECTIONS, currentScreen, gramScreen, askSheet, askText, screenAskContext } from './views.js';
 import { applyFont, setFont, loadAllFontCss } from './fonts.js';
 
-const VERSION = '0.1.12';
+const VERSION = '0.1.13';
 const ui = { section: 'home', stack: [], sheet: null, confirmDay: null, dayEdit: null, month: null, selDay: null, gloss: null, flip: null, ghMsg: '', backupMsg: '', version: VERSION, wordView: 'all', reveal: new Set() };
 const app = document.getElementById('app');
 const isWide = () => window.innerWidth >= 820;
@@ -34,7 +34,7 @@ function render() {
   const wide = isWide();
   const { title, body } = currentScreen(ui);
   const back = ui.stack.length ? `<button class="back" data-a="back">‹ 뒤로</button>` : '';
-  const main = `<main class="main"><header class="navbar">${back}<h1>${esc(title)}</h1></header><div class="scroll" id="main-scroll"><div class="inner">${body}</div></div></main>`;
+  const main = `<main class="main"><header class="navbar">${back}<h1>${esc(title)}</h1><button class="nav-ask" data-a="askOpen" aria-label="AI에게 질문">💬</button></header><div class="scroll" id="main-scroll"><div class="inner">${body}</div></div></main>`;
   const nav = SECTIONS.map(([id, label, icon]) => wide
     ? `<button class="side-item" data-a="sec" data-v="${id}" aria-current="${ui.section === id && !ui.stack.length}"><span class="ico">${icon}</span>${label}</button>`
     : `<button class="tab" data-a="sec" data-v="${id}" aria-current="${ui.section === id}"><span class="ico">${icon}</span>${label}</button>`).join('');
@@ -44,6 +44,7 @@ function render() {
   if (session.S) html += session.view(wide);
   if (ui.sheet && G[ui.sheet]) html += `<div class="sheet-back" data-a="closeSheet"></div><div class="sheet" role="dialog" aria-label="문법 요약"><header class="navbar"><h1>문법 - ${esc(gLabel(G[ui.sheet]))}</h1><button class="back" data-a="closeSheet">닫기</button></header><div class="scroll"><div class="inner">${gramScreen(ui.sheet)}</div></div></div>`;
   if (ui.flip) html += flipView();
+  if (ui.ask) html += askSheet(askContext(), ui.askDraft);
   if (ui.gloss) html += glossPopup();
   app.innerHTML = html;
   placeGlossPopup();
@@ -53,7 +54,7 @@ function render() {
 function flipView() {
   const f = ui.flip, w = f.list[f.i];
   return `<div class="overlay" role="dialog" aria-label="단어장 넘겨보기">
-    <div class="session-bar"><button class="link" data-a="flipClose">닫기</button><span class="count">${f.i + 1} / ${f.list.length}</span><span></span></div>
+    <div class="session-bar"><button class="link" data-a="flipClose">닫기</button><span class="count">${f.i + 1} / ${f.list.length}</span><span class="bar-right"><button class="link" data-a="askOpen">💬 질문</button></span></div>
     <div class="scroll"><div class="inner">
       <button class="card flip-card" data-a="flipTurn"><div class="big jp" style="font-size:clamp(36px,10vw,56px)">${esc(w.t)}</div>
         ${f.open ? `<div class="divider"></div><div class="jp reading">${esc(w.r)}</div><div class="meaning-big">${esc(w.m)}</div>` : '<span class="muted">눌러서 뜻 보기</span>'}</button>
@@ -130,14 +131,14 @@ const actions = {
   closeSession: () => { session.close(); afterSession(); },
   flip: () => { session.S.card.step = 'back'; return 'keep'; },
   sessNav: v => { if (v === 'back') session.S.view = null; else session.nav(Number(v)); return 'session'; },
-  askOpen: () => { session.S.ask = true; return 'keep'; },
-  askClose: () => { const t = document.getElementById('ask-q'); if (t) session.S.askDraft = t.value; session.S.ask = false; return 'keep'; },
+  askOpen: () => { ui.ask = true; return 'keep'; },
+  askClose: () => { const t = document.getElementById('ask-q'); if (t) ui.askDraft = t.value; ui.ask = false; return 'keep'; },
   askGo: v => {
-    const t = document.getElementById('ask-q'), text = session.askText(t ? t.value : '');
+    const t = document.getElementById('ask-q'), text = askText(askContext(), t ? t.value : '');
     if (navigator.clipboard) navigator.clipboard.writeText(text).catch(() => {});
     const url = v === 'claude' ? 'https://claude.ai/new?q=' + encodeURIComponent(text) : 'https://gemini.google.com/app?q=' + encodeURIComponent(text);
     window.open(url, '_blank', 'noopener');
-    session.S.ask = false; session.S.askDraft = '';
+    ui.ask = false; ui.askDraft = '';
     return 'keep';
   },
   speak: v => { speakJa(v); return 'none'; },
@@ -208,6 +209,13 @@ const actions = {
   flipMove: v => { ui.flip.i = Math.max(0, Math.min(ui.flip.list.length - 1, ui.flip.i + Number(v))); ui.flip.open = false; },
   flipClose: () => { ui.flip = null; },
 };
+
+// What the AI question is about: the word being flipped, the review card, or the screen.
+function askContext() {
+  if (ui.flip) { const w = ui.flip.list[ui.flip.i]; return `일본어(JLPT N3) 단어를 공부하고 있어.\n단어: ${w.t} (${w.r})${ui.flip.open ? `\n뜻: ${w.m}` : ''}`; }
+  if (session.S) return session.askContext() || screenAskContext(ui);
+  return screenAskContext(ui);
+}
 
 // Read a Japanese sentence aloud with the phone's built-in voice.
 function speakJa(text) {
@@ -320,11 +328,12 @@ async function boot() {
   applyFont();
   await store.load();
   await loadContent();
+  store.backfillGood();
   render();
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
     try { navigator.serviceWorker.register('sw.js'); } catch (e) { /* ignore */ }
   }
-  if (sync.isConfigured()) { await sync.sync({ onContent: reloadContent, quiet: true }); render(); }
+  if (sync.isConfigured()) { await sync.sync({ onContent: reloadContent, quiet: true }); if (store.backfillGood()) sync.sync({ quiet: true }); render(); }
 }
 boot();
 
