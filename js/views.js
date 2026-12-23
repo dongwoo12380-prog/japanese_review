@@ -273,7 +273,7 @@ function sentencesScreen(ui) {
   const mode = ui.sentView;
   let h = `<div class="seg" role="group" aria-label="해석 보기">${[['all', '해석 같이 보기'], ['jp', '일본어만']].map(([v, l]) => `<button data-a="sentView" data-v="${v}" aria-pressed="${mode === v}">${l}</button>`).join('')}</div>`;
   h += `<div class="seg" role="group" aria-label="후리가나">${[['on', '후리가나 ON'], ['off', '후리가나 OFF']].map(([v, l]) => `<button data-a="furi" data-v="${v}" aria-pressed="${ui.furi === v}">${l}</button>`).join('')}</div>`;
-  if (mode === 'jp') h += '<p class="muted small seg-hint">흐린 해석을 누르면 보여요.</p>';
+  if (mode === 'jp') h += '<p class="muted small seg-hint">가려진 해석을 누르면 보여요.</p>';
   if (ui.sentUndo) h += `<div class="info row-undo">문장을 지웠어요. <button class="link" data-a="sentRestore" data-v="${esc(ui.sentUndo)}">되돌리기</button></div>`;
   h += `<p class="muted">문법 문제를 맞히면 빈칸을 채운 문장이 여기에 모여요 (${list.length}개). 단어를 누르면 뜻이, 🔊를 누르면 읽어 줘요.</p>`;
   if (!list.length) return h + '<div class="group"><div class="empty">아직 모은 문장이 없어요. 문법 복습에서 문제를 맞혀 보세요.</div></div>';

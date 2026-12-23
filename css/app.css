@@ -122,7 +122,10 @@ h1, h2 { margin: 0; }
 .row .s { color: var(--ink-2); font-size: 13px; }
 .row .word { font-size: 19px; font-weight: 500; }
 .row .meaning { color: var(--ink-2); text-align: right; max-width: 45%; }
-.hid { filter: blur(7px); user-select: none; -webkit-user-select: none; }
+/* Hidden text: a plain bar of one fixed size, so neither the letters nor their number can be guessed. */
+.hid { display: inline-block; width: 72px; height: 16px; border-radius: 5px; background: var(--line); font-size: 0 !important; line-height: 0; color: transparent !important; overflow: hidden; vertical-align: middle; user-select: none; -webkit-user-select: none; }
+.hid * { display: none; }
+.sent-ko.hid { display: block; width: 100%; background: var(--line); }
 .seg { display: flex; gap: 2px; padding: 2px; background: var(--surface); border-radius: 10px; margin-top: 4px; }
 .seg button { flex: 1; padding: 7px 0; font-size: 14px; border: 0; border-radius: 8px; background: none; color: var(--ink-2); font-weight: 600; }
 .seg button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); }
