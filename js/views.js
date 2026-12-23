@@ -1,7 +1,7 @@
 // Screens outside the review session.
 
 import { esc, pill, now, startOfDay, fmtDate, fmtDateTime, daysUntil, dayFrom, getOffsetDays, dayKey } from './util.js';
-import { COURSES, DAYS, G, KIND, PACKS, gLabel, dayLabel, refFromKey, itemTitle, locate, cardsIn, isVisible } from './content.js';
+import { COURSES, DAYS, G, K, W, KIND, PACKS, gLabel, dayLabel, refFromKey, itemTitle, locate, cardsIn, isVisible } from './content.js';
 import * as store from './store.js';
 import * as sync from './sync.js';
 import { glossRange } from './gloss.js';
@@ -206,11 +206,27 @@ export function suspScreen() {
     <p class="muted">6번 틀린 카드는 여기로 옮겨져 복습에 나오지 않아요. 다시 꺼내면 새 카드처럼 처음부터 시작해요.</p>`;
 }
 
-export function wrongCardsScreen() {
+// One wrong card in the list. mode: all, jp (Japanese only) or ko (Korean meaning only); tapping shows the hidden part.
+function wrongCardRow(x, mode, revealed) {
+  const w = x.r.kind === 'wj' || x.r.kind === 'wk' ? W[x.r.id] : null, k = w ? null : K[x.r.id];
+  const jpText = w ? w.word : k ? k.character : x.r.id;
+  const reading = w ? w.reading : k ? [(k.onyomi || []).join('・'), (k.kunyomi || []).join('・')].filter(Boolean).join(' / ') : '';
+  const meaning = w ? w.meaning : k ? k.meaning : '';
+  const open = mode === 'all' || revealed, hideJp = mode === 'ko' && !open, hideKo = mode === 'jp' && !open;
+  const inner = `<span class="grow"><span class="t jp word${hideJp ? ' hid' : ''}">${esc(jpText)}</span>${reading ? `<br><span class="s jp${open ? '' : ' hid'}">${esc(reading)}</span>` : ''}<br><span class="s">${esc(KIND[x.r.kind].label)} · ${x.n}번 틀림 · 마지막 ${fmtDate(x.last)}</span></span><span class="meaning${hideKo ? ' hid' : ''}">${esc(meaning)}</span>`;
+  const main = mode === 'all' ? `<div class="row-main">${inner}</div>` : `<button class="row-main" data-a="reveal" data-v="${esc(x.key)}" aria-expanded="${open}">${inner}</button>`;
+  return `<div class="row">${main}<button class="icon-btn" data-a="clearWrongCard" data-v="${esc(x.key)}" aria-label="목록에서 빼기">✕</button></div>`;
+}
+
+export function wrongCardsScreen(ui) {
+  const mode = ui.wrongView || 'all';
   const list = store.wrongCardList();
   let h = '<p class="muted">오늘의 복습에서 △·✕로 답한 카드가 모여요. 복습에서는 같은 날 다시 나오지 않으니 여기서 넘겨 보세요. 여기서 보는 건 기록에 남지 않고, 복습에서 맞히면 자동으로 빠져요.</p>';
   h += `<button class="btn" data-a="cardPracticeAll" ${list.length ? '' : 'disabled'}>카드로 넘겨보기 (${list.length}장)</button>`;
-  return h + `<div class="group">${list.length ? list.map(x => `<div class="row"><span class="grow"><span class="t">${esc(itemTitle(x.r))}</span><br><span class="s">${esc(KIND[x.r.kind].label)} · ${x.n}번 틀림 · 마지막 ${fmtDate(x.last)}</span></span><button class="icon-btn" data-a="clearWrongCard" data-v="${esc(x.key)}" aria-label="목록에서 빼기">✕</button></div>`).join('') : '<div class="empty">틀린 카드가 없어요.</div>'}</div>`;
+  if (!list.length) return h + '<div class="group"><div class="empty">틀린 카드가 없어요.</div></div>';
+  h += `<div class="seg" role="group" aria-label="틀린 카드 보기">${[['all', '전체'], ['jp', '일본어만'], ['ko', '뜻만']].map(([v, l]) => `<button data-a="wrongView" data-v="${v}" aria-pressed="${mode === v}">${l}</button>`).join('')}</div>`;
+  if (mode !== 'all') h += '<p class="muted small seg-hint">가려진 부분은 눌러서 확인해요.</p>';
+  return h + `<div class="group">${list.map(x => wrongCardRow(x, mode, ui.reveal.has(x.key))).join('')}</div>`;
 }
 
 export function wrongNoteScreen() {
@@ -414,7 +430,7 @@ export function currentScreen(ui) {
   if (type === 'day') { const e = DAYS[id]; return { title: e ? `${e.course.title} · ${dayLabel(e.day)}` : 'Day', body: dayScreen(id, ui) }; }
   if (type === 'review') return { title: '복습', body: reviewScreen() };
   if (type === 'susp') return { title: '보류함', body: suspScreen() };
-  if (type === 'wrongcards') return { title: '틀린 카드', body: wrongCardsScreen() };
+  if (type === 'wrongcards') return { title: '틀린 카드', body: wrongCardsScreen(ui) };
   if (type === 'wrongnote') return { title: '문법 오답노트', body: wrongNoteScreen() };
   if (type === 'fonts') return { title: '일본어 글꼴', body: fontsScreen() };
   return { title: G[id] ? '문법 - ' + gLabel(G[id]) : '문법', body: gramScreen(id) };

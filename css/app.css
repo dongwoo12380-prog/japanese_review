@@ -316,3 +316,4 @@ details.source .url { word-break: break-all; }
 .sent.furi { line-height: 2.3; }
 .sent rt { font-size: 0.5em; color: var(--ink-2); font-weight: 400; }
 .row-undo { display: flex; align-items: center; justify-content: space-between; }
+.row-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; }

@@ -10,7 +10,7 @@ import { resetGlosses, getGloss } from './gloss.js';
 import { SECTIONS, currentScreen, gramScreen, askSheet, askText, screenAskContext } from './views.js';
 import { applyFont, setFont, loadAllFontCss } from './fonts.js';
 
-const VERSION = '0.1.16';
+const VERSION = '0.1.17';
 const ui = { section: 'home', stack: [], sheet: null, confirmDay: null, dayEdit: null, month: null, selDay: null, gloss: null, flip: null, ghMsg: '', backupMsg: '', version: VERSION, wordView: 'all', reveal: new Set() };
 const app = document.getElementById('app');
 const isWide = () => window.innerWidth >= 820;
@@ -116,6 +116,7 @@ const actions = {
   push: v => { if (v === 'fonts:') loadAllFontCss(); ui.stack.push(v); ui.confirmDay = null; ui.dayEdit = null; ui.reveal.clear(); return 'top'; },
   back: () => { ui.stack.pop(); ui.confirmDay = null; ui.dayEdit = null; ui.reveal.clear(); return 'top'; },
   wordView: v => { ui.wordView = v; ui.reveal.clear(); db.local('jr-wordview', v); },
+  wrongView: v => { ui.wrongView = v; ui.reveal.clear(); db.local('jr-wrongview', v); },
   reveal: v => { if (ui.reveal.has(v)) ui.reveal.delete(v); else ui.reveal.add(v); },
   month: v => { const m = new Date(ui.month); ui.month = new Date(m.getFullYear(), m.getMonth() + Number(v), 1).getTime(); ui.selDay = null; },
   selDay: v => { ui.selDay = ui.selDay === Number(v) ? null : Number(v); },
@@ -332,6 +333,7 @@ async function boot() {
   db.requestPersist();
   setOffsetDays(Number(db.local('jr-offset') || 0));
   ui.wordView = db.local('jr-wordview') || 'all';
+  ui.wrongView = db.local('jr-wrongview') || 'all';
   ui.wordsTab = db.local('jr-wordstab') || 'words';
   ui.sentView = db.local('jr-sentview') || 'all';
   ui.furi = db.local('jr-furi') || 'on';
