@@ -10,7 +10,7 @@ import { resetGlosses, getGloss } from './gloss.js';
 import { SECTIONS, currentScreen, gramScreen, askSheet, askText, screenAskContext } from './views.js';
 import { applyFont, setFont, loadAllFontCss } from './fonts.js';
 
-const VERSION = '0.1.15';
+const VERSION = '0.1.16';
 const ui = { section: 'home', stack: [], sheet: null, confirmDay: null, dayEdit: null, month: null, selDay: null, gloss: null, flip: null, ghMsg: '', backupMsg: '', version: VERSION, wordView: 'all', reveal: new Set() };
 const app = document.getElementById('app');
 const isWide = () => window.innerWidth >= 820;
@@ -205,8 +205,10 @@ const actions = {
   offset: v => { const n = Number(v) ? getOffsetDays() + 1 : 0; setOffsetDays(n); db.local('jr-offset', String(n)); },
   gloss: (v, el) => {
     const g = getGloss(v); if (!g) return 'none';
+    // Tapping the word whose popup is open closes it.
+    if (ui.gloss && ui.gloss.id === v) { ui.gloss = null; glossCache = null; return 'keep'; }
     glossCache = g;
-    ui.gloss = { rect: el.getBoundingClientRect() };
+    ui.gloss = { id: v, rect: el.getBoundingClientRect() };
     return 'keep';
   },
   addWord: () => { if (glossCache) store.addWord(glossCache, glossCache.from); return 'keep'; },
