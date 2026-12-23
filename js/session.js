@@ -13,12 +13,13 @@ function newCardState(item) {
   return { step: 'front', parts: [], hint: Math.floor(Math.random() * 100), order: q ? shuffle(q.choices.map((_, i) => i)) : null, picked: null, showExpl: false };
 }
 
-// dayId: review only that Day; omitted: everything due today.
-export function start(dayId) {
-  const queue = store.buildSession(dayId);
-  // A Day-only session counts just its own cards; the all-in-one session continues today's count.
+// v: a Day id reviews only that Day; 'part:w' / 'part:g' reviews every word and kanji card / grammar question due today.
+export function start(v) {
+  const part = v && v.startsWith('part:') ? v.slice(5) : null, dayId = part ? null : v;
+  const queue = store.buildSession(dayId, part);
+  // A Day-only session counts just its own cards; the others continue today's count for their sort.
   S = { queue, idx: 0, correct: 0, wrong: 0, susp: [], reps: {}, info: '', bal: store.balancer(), dayId: dayId || null, toList: 0, hist: [], view: null,
-    done0: dayId ? 0 : store.doneToday(), first0: dayId ? 0 : store.doneFirstToday() };
+    done0: part ? store.doneToday(part) : 0, first0: part ? store.doneToday(part) : 0 };
   if (queue.length) S.card = newCardState(queue[0]);
   savePending();
 }
@@ -60,7 +61,7 @@ function savePending() {
   store.setPending(S.queue.slice(S.idx).filter(x => x.rep), S.dayId);
 }
 function advance() {
-  if (!S.practice) store.markDone(S.queue[S.idx].rep);
+  if (!S.practice) store.markDone(S.queue[S.idx].kind);
   S.idx++;
   if (S.idx < S.queue.length) S.card = newCardState(S.queue[S.idx]);
   savePending();
@@ -106,8 +107,8 @@ export function undoLast() {
   Object.assign(S, { correct: s.S.correct, wrong: s.S.wrong, toList: s.S.toList, info: '' });
   S.susp.length = s.S.susp;
   S.hist.pop(); S.idx = h.idx; S.view = null;
-  // Flash cards come back with the answer showing; grammar comes back with the picked choice.
-  S.card = { ...h.card, showExpl: false, step: item.kind === 'g' ? h.card.step : 'back' };
+  // Flash cards come back with the answer showing; grammar comes back unanswered, so a choice can be picked again.
+  S.card = item.kind === 'g' ? { ...h.card, showExpl: false, picked: null } : { ...h.card, showExpl: false, step: 'back' };
   store.save(); store.saveLocal(); savePending();
 }
 
@@ -294,7 +295,7 @@ export function view(wide) {
   let body;
   if (past) body = pastView(past);
   else if (!item) {
-    const doneTitle = S.cards ? (total ? '틀린 카드 보기 끝!' : '볼 카드가 없어요') : S.practice ? (total ? '오답노트 다시 풀기 끝!' : '다시 풀 문제가 없어요') : (total ? '오늘 복습 끝!' : '지금 복습할 카드가 없어요');
+    const doneTitle = S.cards ? (total ? '틀린 카드 보기 끝!' : '볼 카드가 없어요') : S.practice ? (total ? '오답노트 다시 풀기 끝!' : '다시 풀 문제가 없어요') : (total ? '복습 끝!' : '지금 복습할 카드가 없어요');
     body = `<div class="done"><div class="done-mark">✓</div><h2>${doneTitle}</h2></div>
       ${S.practice && S.removed ? `<div class="info">${S.cards ? `틀린 카드 목록에서 ${S.removed}장을` : `오답노트에서 ${S.removed}문제를`} 뺐어요. 복습 일정은 그대로예요.</div>` : ''}
       ${S.toList ? `<div class="info">△·✕로 답한 ${S.toList}장은 [약점 → 틀린 카드]에 모아 뒀어요. 언제든 카드로 다시 볼 수 있어요.</div>` : ''}

@@ -388,14 +388,16 @@ function reviewScreen() {
   const s = store.summary(), rep = s.rep || 0, days = store.dueDays();
   if (!s.total && !rep) return '<div class="done"><div class="done-mark">✓</div><h2>오늘 복습 끝!</h2></div>';
   const sub = (n, r) => `${n}장${r ? ` + 다시 보기 ${r}장` : ''}`;
-  let h = `<div class="group"><button class="row" data-a="startSession" data-v=""><span class="grow"><span class="t">한 번에 복습</span><br><span class="s">${sub(s.total, rep)} · 모든 Day를 섞어서</span></span><span class="chev">▶</span></button></div>`;
+  const words = s.n + s.f;
+  const row = (v, t, n, what) => `<button class="row" data-a="startSession" data-v="part:${v}" ${n ? '' : 'disabled'}><span class="grow"><span class="t">${t}</span><br><span class="s">${n ? `${what} · 모든 Day를 섞어서` : '오늘 할 것이 없어요'}</span></span><span class="chev">${n ? '▶' : '✓'}</span></button>`;
+  let h = '<div class="group-title">전체 복습</div><div class="group">' + row('w', '단어·한자', words, `${words}장`) + row('g', '문법', s.g, `${s.g}문제`) + '</div>';
   if (days.length) {
     h += `<div class="group-title">Day별 복습</div><div class="group">` + days.map(x => {
       const e = DAYS[x.id];
       const what = [x.fresh ? (x.fresh < x.n ? `첫 학습 ${x.fresh}장` : '첫 학습') : '', x.round === 0 ? '마스터 확인' : x.round ? `${x.round}회차 복습` : ''].filter(Boolean).join(' · ');
       return `<button class="row" data-a="startSession" data-v="${esc(x.id)}"><span class="grow"><span class="t">${esc(e.course.title)} · ${esc(dayLabel(e.day))}</span><br><span class="s">${esc(what || '복습')} · ${sub(x.n, x.rep)}</span></span><span class="chev">▶</span></button>`;
     }).join('') + '</div>';
-    h += '<p class="muted">Day를 먼저 복습하면 그 카드는 끝난 것으로 빠지고, [한 번에 복습]에는 남은 카드만 나와요.</p>';
+    h += '<p class="muted">Day를 먼저 복습하면 그 카드는 끝난 것으로 빠지고, [전체 복습]에는 남은 카드만 나와요.</p>';
   }
   return h;
 }

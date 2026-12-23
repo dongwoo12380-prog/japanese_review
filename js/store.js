@@ -228,11 +228,13 @@ const keysOf = dayId => new Set(cardsIn(DAYS[dayId].day).map(r => r.key));
 // Same-day repeats are gone (wrong cards go to the wrong-card list instead); old leftovers are ignored.
 const pendingItems = () => [];
 
-// dayId: only that Day's cards ("Day별 복습"); omitted: everything due ("한 번에 복습").
-export function buildSession(dayId) {
+// dayId: only that Day's cards ("Day별 복습"); part: everything due of one sort,
+// 'w' words and kanji or 'g' grammar ("전체 복습").
+export function buildSession(dayId, part) {
   const t = now(), flash = [], gram = [], only = dayId && DAYS[dayId] ? keysOf(dayId) : null;
   for (const [r, p] of activeCards()) {
     if (only && !only.has(r.key)) continue;
+    if (part && (r.kind === 'g') !== (part === 'g')) continue;
     if (!isDue(r, p, t)) continue;
     (r.kind === 'g' ? gram : flash).push({ r, p });
   }
@@ -276,13 +278,12 @@ export function dueDays() {
 }
 
 // Cards finished today across sittings, so the progress bar does not restart at 0 after closing.
-// n: every card answered; first: cards answered for the first time today (repeats not counted).
-const todayDone = () => (local.done && local.done.day === dayKey(now()) ? local.done : { n: 0, first: 0 });
-export const doneToday = () => todayDone().n;
-export const doneFirstToday = () => todayDone().first || 0;
-export function markDone(rep) {
-  const d = todayDone();
-  local.done = { day: dayKey(now()), n: d.n + 1, first: (d.first || 0) + (rep ? 0 : 1) };
+// w: word and kanji cards, g: grammar questions.
+const todayDone = () => (local.done && local.done.day === dayKey(now()) ? local.done : {});
+export const doneToday = part => todayDone()[part] || 0;
+export function markDone(kind) {
+  const d = todayDone(), part = kind === 'g' ? 'g' : 'w';
+  local.done = { day: dayKey(now()), w: d.w || 0, g: d.g || 0, [part]: (d[part] || 0) + 1 };
   saveLocal();
 }
 
